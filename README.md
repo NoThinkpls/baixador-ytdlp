@@ -17,6 +17,7 @@ e ferramentas de vídeo. Grátis, de código aberto e sem enviar nada para a nuv
 
 [**Download**](#-download) ·
 [Recursos](#-recursos) ·
+[Sites suportados](#-sites-suportados) ·
 [Guia de uso](docs/GUIA-DE-USO.md) ·
 [Changelog](CHANGELOG.md) ·
 [English](README.en.md)
@@ -52,6 +53,32 @@ e ferramentas de vídeo. Grátis, de código aberto e sem enviar nada para a nuv
 
 **Primeira abertura:** o app baixa yt-dlp, FFmpeg e Deno das fontes oficiais. Depois disso, cada componente só é baixado de novo quando existe versão nova (o FFmpeg, por exemplo, só quando sai um ramo estável mais recente).
 
+## 🌐 Sites suportados
+
+O Baixador usa o yt-dlp, que tem extrator para **mais de mil sites**. Os principais:
+
+| Site | O que dá para baixar | Precisa de login? |
+| --- | --- | --- |
+| YouTube | Vídeos, Shorts, lives, playlists, canais, trechos e legendas | Só para conteúdo restrito (idade, membros, privado) |
+| Instagram | Reels, posts e vídeos | Stories e perfis privados exigem |
+| TikTok | Vídeos (inclusive links curtos `vm.tiktok.com`) | Não |
+| X (Twitter) | Vídeos e GIFs de posts | Vídeos sensíveis ou de contas protegidas exigem |
+| Facebook | Vídeos e Reels públicos | Grupos e páginas privadas exigem |
+| Twitch | VODs e clipes | Conteúdo para assinantes exige |
+| Kick | VODs e clipes | Não |
+| Vimeo | Vídeos | Vídeos com senha ou restritos exigem |
+| Reddit | Vídeos de posts | Às vezes (o Reddit bloqueia muitos IPs sem login) |
+| SoundCloud | Faixas e playlists (áudio) | Não |
+| Dailymotion | Vídeos | Não |
+| Bilibili | Vídeos | Acima de 480p exige |
+| Pinterest | Vídeos de pins | Não |
+| Threads e Bluesky | Vídeos de posts | Às vezes (Threads) |
+| LinkedIn | Vídeos de posts | Sempre |
+
+A lista completa está na [documentação oficial de sites suportados do yt-dlp](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
+
+> Os sites mudam com frequência: um extrator pode quebrar até o yt-dlp ser atualizado (o app atualiza o yt-dlp sozinho, e o canal *nightly* nas Configurações traz correções antes). Quando um site pede login, o app avisa e aceita um `cookies.txt` ou os cookies do Firefox. Baixe apenas conteúdo que você tem direito de baixar e respeite os termos de cada site.
+
 ## 🚀 Recursos
 
 ### Download
@@ -64,7 +91,7 @@ e ferramentas de vídeo. Grátis, de código aberto e sem enviar nada para a nuv
 - Fila persistente com **pausar e retomar**, retomada de arquivos parciais e novas tentativas automáticas.
 - Capa, metadados e capítulos também em áudio (capa em MP3, M4A, Opus, FLAC, MP4 e MKV; WAV e WebM não guardam capa); organização de músicas por canal/artista.
 - Canal *nightly* do yt-dlp opcional, para correções de sites antes da versão estável.
-- Além do YouTube: Instagram, X, TikTok, Facebook, Reddit, Vimeo, Twitch, SoundCloud e outros sites que o yt-dlp cobre, com avisos de erro que citam o site certo. Stories do Instagram e conteúdo restrito pedem login: o aviso aparece na hora e um único `cookies.txt` (ou o Firefox) serve para todos os sites; importar um depois do outro mantém ambos.
+- Além do YouTube: Instagram, X, TikTok, Facebook, Reddit, Vimeo, Twitch, SoundCloud e [outros sites que o yt-dlp cobre](#-sites-suportados), com avisos de erro que citam o site certo. Stories do Instagram e conteúdo restrito pedem login: o aviso aparece na hora e um único `cookies.txt` (ou o Firefox) serve para todos os sites; importar um depois do outro mantém ambos.
 
 ### Legendas e transcrição
 

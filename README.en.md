@@ -17,6 +17,7 @@ and video tools. Free, open source, and nothing leaves your computer.
 
 [**Download**](#-download) ·
 [Features](#-features) ·
+[Supported sites](#-supported-sites) ·
 [Usage guide](docs/USAGE-GUIDE.en.md) ·
 [Changelog](CHANGELOG.md) ·
 [Português](README.md)
@@ -50,6 +51,32 @@ and video tools. Free, open source, and nothing leaves your computer.
 
 **First launch:** the app downloads yt-dlp, FFmpeg and Deno from their official sources. After that each component is downloaded again only when a newer version exists (FFmpeg, for example, only when a newer stable branch is released).
 
+## 🌐 Supported sites
+
+Baixador uses yt-dlp, which has extractors for **over a thousand sites**. The main ones:
+
+| Site | What you can download | Login needed? |
+| --- | --- | --- |
+| YouTube | Videos, Shorts, livestreams, playlists, channels, sections and captions | Only for restricted content (age, members, private) |
+| Instagram | Reels, posts and videos | Stories and private profiles require it |
+| TikTok | Videos (short `vm.tiktok.com` links included) | No |
+| X (Twitter) | Videos and GIFs from posts | Sensitive videos or protected accounts require it |
+| Facebook | Public videos and Reels | Groups and private pages require it |
+| Twitch | VODs and clips | Subscriber-only content requires it |
+| Kick | VODs and clips | No |
+| Vimeo | Videos | Password-protected or restricted videos require it |
+| Reddit | Videos from posts | Sometimes (Reddit blocks many IPs without login) |
+| SoundCloud | Tracks and playlists (audio) | No |
+| Dailymotion | Videos | No |
+| Bilibili | Videos | Above 480p requires it |
+| Pinterest | Videos from pins | No |
+| Threads and Bluesky | Videos from posts | Sometimes (Threads) |
+| LinkedIn | Videos from posts | Always |
+
+The full list is in the [official yt-dlp supported sites documentation](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
+
+> Sites change often: an extractor may break until yt-dlp is updated (the app updates yt-dlp on its own, and the *nightly* channel in Settings ships fixes earlier). When a site asks for a login, the app tells you and accepts a `cookies.txt` file or Firefox cookies. Only download content you have the right to download and respect each site's terms.
+
 ## 🚀 Features
 
 ### Downloading
@@ -62,7 +89,7 @@ and video tools. Free, open source, and nothing leaves your computer.
 - Persistent queue with **pause and resume**, partial-file resume and automatic retries.
 - Cover, metadata and chapters also for audio (cover in MP3, M4A, Opus, FLAC, MP4 and MKV; WAV and WebM cannot hold one); optional music organisation by channel/artist.
 - Optional nightly yt-dlp channel for site fixes ahead of the stable release.
-- Beyond YouTube: Instagram, X, TikTok, Facebook, Reddit, Vimeo, Twitch, SoundCloud and other sites yt-dlp supports, with error notices that name the right site. Instagram stories and restricted content need a login: the warning appears immediately, and a single `cookies.txt` (or Firefox) covers every site; importing one after another keeps both.
+- Beyond YouTube: Instagram, X, TikTok, Facebook, Reddit, Vimeo, Twitch, SoundCloud and [other sites yt-dlp supports](#-supported-sites), with error notices that name the right site. Instagram stories and restricted content need a login: the warning appears immediately, and a single `cookies.txt` (or Firefox) covers every site; importing one after another keeps both.
 
 ### Captions and transcription
 
