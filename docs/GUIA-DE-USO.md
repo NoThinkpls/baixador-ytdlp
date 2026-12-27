@@ -64,7 +64,7 @@ O formato ou a extensão do resultado vale pelo nome escolhido em "Onde salvar":
 
 A página **Editar vídeo** prepara uma live, aula ou palestra longa para publicar:
 
-1. Escolha o arquivo, ou clique na tesoura de um vídeo baixado na **Fila** ou no **Histórico**. A linha do tempo mostra o volume do vídeo inteiro; numa gravação longa ela vai aparecendo aos poucos.
+1. Escolha o arquivo, ou clique em **Editar** num vídeo baixado, na **Fila** ou no **Histórico**. A linha do tempo mostra o volume do vídeo inteiro; numa gravação longa ela vai aparecendo aos poucos.
 2. Clique na linha do tempo ou use os botões de tempo para mover o cursor. **Tocar** (ou a barra de espaço) toca o vídeo ali mesmo, já com o que você escolheu; desligue **Tocar com os ajustes** para comparar com o original. Para ajustar com precisão, aproxime com **+** ou Ctrl + roda do mouse.
 3. Clique em **Começar aqui** e **Terminar aqui**, ou digite os tempos.
 4. Para tirar um trecho do meio, leve o cursor ao início dele e clique em **Tirar a partir daqui**; leve ao fim e clique em **Tirar até aqui**. A lixeira ao lado do trecho desfaz.

@@ -11,6 +11,7 @@ from ..config import Settings
 from ..history import History, HistoryEntry
 from .components import (Button, EmptyState, Headline, IconButton, ListRow, Muted,
                          PageHeader, ScrollColumn)
+from .i18n import tr
 from .queue_page import VIDEO_SUFFIXES, reveal, state_badge
 
 # Ícone e cor do disco de cada tipo de item.
@@ -77,7 +78,16 @@ class HistoryCard(ListRow):
         return " · ".join(partes)
 
     # ------------------------------------------------------------------ ações
-    def _actions(self, entry: HistoryEntry) -> list[IconButton]:
+    def _edit_button(self, arquivo: Path | None) -> Button:
+        """Com nome, e não só ícone: a tesoura sozinha se confundia com a página Cortes."""
+        editar = Button("Editar", "film", "secondary", self)
+        editar.setEnabled(bool(arquivo))
+        editar.setToolTip(tr("Cortar, ajustar o som e exportar na página Editar vídeo" if arquivo
+                             else "O arquivo não está mais no lugar"))
+        editar.clicked.connect(lambda: self.edit.emit(str(arquivo)))
+        return editar
+
+    def _actions(self, entry: HistoryEntry) -> list[IconButton | Button]:
         arquivo = entry.existing_file()
         pasta = entry.existing_folder()
 
@@ -85,7 +95,7 @@ class HistoryCard(ListRow):
         abrir = IconButton("folder", "Mostrar na pasta" if arquivo else "Abrir a pasta", self)
         abrir.setEnabled(bool(arquivo or pasta))
         abrir.clicked.connect(lambda: self._reveal(arquivo, pasta))
-        botoes = [abrir]
+        botoes: list[IconButton | Button] = [abrir]
 
         if entry.is_transcription:
             ver = IconButton("document", "Abrir a legenda", self)
@@ -112,6 +122,9 @@ class HistoryCard(ListRow):
             legendar.clicked.connect(lambda: self.transcribe.emit(str(arquivo)))
             botoes.append(legendar)
 
+            if arquivo and arquivo.suffix.lower() in VIDEO_SUFFIXES:
+                botoes.insert(0, self._edit_button(arquivo))
+
             if entry.is_clip:
                 # Link continua valendo; arquivo, só se ainda estiver no lugar.
                 origem = entry.source if "://" in entry.source else entry.existing_source()
@@ -128,10 +141,9 @@ class HistoryCard(ListRow):
             legendar.clicked.connect(lambda: self.transcribe.emit(str(arquivo)))
             botoes.append(legendar)
 
-            if arquivo and arquivo.suffix.lower() in VIDEO_SUFFIXES:
-                editar = IconButton("cut", "Editar este vídeo", self)
-                editar.clicked.connect(lambda: self.edit.emit(str(arquivo)))
-                botoes.append(editar)
+            # Vídeo apagado ou movido mantém o botão, desligado e com o motivo.
+            if Path(entry.path).suffix.lower() in VIDEO_SUFFIXES and not entry.audio_only:
+                botoes.insert(0, self._edit_button(arquivo))
 
             de_novo = IconButton("refresh", "Baixar de novo" if entry.url
                                  else "Sem link guardado", self)

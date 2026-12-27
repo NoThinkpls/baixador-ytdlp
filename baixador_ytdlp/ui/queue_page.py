@@ -104,7 +104,8 @@ class JobCard(ListRow):
         self.transcribe_btn.clicked.connect(self._transcribe)
         self.transcribe_btn.hide()
 
-        self.edit_btn = IconButton("cut", "Editar este vídeo", self.action_group)
+        self.edit_btn = Button("Editar", "film", "secondary", self.action_group)
+        self.edit_btn.setToolTip(tr("Cortar, ajustar o som e exportar na página Editar vídeo"))
         self.edit_btn.clicked.connect(self._edit)
         self.edit_btn.hide()
 
@@ -128,7 +129,7 @@ class JobCard(ListRow):
         self.resume_btn.clicked.connect(lambda: self.resume_requested.emit(self.job_id))
         self.resume_btn.hide()
 
-        for button in (self.transcribe_btn, self.edit_btn, self.detail_btn, self.retry_btn,
+        for button in (self.edit_btn, self.transcribe_btn, self.detail_btn, self.retry_btn,
                        self.open_btn, self.pause_btn, self.resume_btn, self.cancel_btn):
             actions.addWidget(button)
         top.addWidget(self.action_group, 0, Qt.AlignmentFlag.AlignVCenter)

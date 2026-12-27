@@ -46,8 +46,8 @@
     <div class="wrap hero" id="topo">
       <img class="mark" src="assets/icon.png" alt="Baixador YT-DLP" width="88" height="88">
       <span class="eyebrow" data-i18n="eyebrow">Código aberto · Licença MIT</span>
-      <h1 data-i18n="h1">Baixe, transcreva e edite vídeos e áudios.</h1>
-      <p class="lead" data-i18n="lead">Uma interface moderna para o yt-dlp, com transcrição por Whisper e ferramentas de vídeo. Tudo roda no seu computador, com aceleração por GPU, e nada é enviado para a nuvem.</p>
+      <h1 data-i18n="h1">Do link ao vídeo pronto: baixe, transcreva e edite.</h1>
+      <p class="lead" data-i18n="lead">Uma interface moderna para o yt-dlp, com transcrição por Whisper, editor com player e ferramentas de vídeo. Tudo roda no seu computador, com aceleração por GPU, e nada é enviado para a nuvem.</p>
       <div class="cta">
         <a class="btn primary" id="cta-main" href="#download">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 21h16"/></svg>
@@ -106,7 +106,7 @@
     <section>
       <div class="wrap">
         <p class="label" data-i18n="l_does">O que faz</p>
-        <h2 data-i18n="h_does">Três áreas, um só app</h2>
+        <h2 data-i18n="h_does">Quatro áreas, um só app</h2>
         <p class="sub" data-i18n="s_does">Do link ao arquivo final, sem trocar de programa.</p>
         <div class="cols">
           <div class="card">
@@ -125,6 +125,15 @@
               <li data-i18n="c2_2">Saídas SRT, VTT, ASS, karaoke, TXT e JSON</li>
               <li data-i18n="c2_3">Fluxo Baixar e legendar: o arquivo entra na fila do Whisper ao terminar</li>
               <li data-i18n="c2_4">CUDA, MLX no Apple Silicon ou CPU otimizada</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3 data-i18n="c4_t">Editar vídeo</h3>
+            <ul>
+              <li data-i18n="c4_1">Tire o começo, o fim e trechos do meio de uma live, aula ou palestra</li>
+              <li data-i18n="c4_2">Player que já toca com os cortes, fades, volume e compressor</li>
+              <li data-i18n="c4_3">Linha do tempo com miniaturas, onda do som e medidor de volume</li>
+              <li data-i18n="c4_4">O vídeo baixado abre na edição com um clique no Histórico</li>
             </ul>
           </div>
           <div class="card">
@@ -147,6 +156,7 @@
         <div class="tabs" role="tablist" aria-label="Capturas de tela" data-i18n-aria="shots_aria">
           <button class="tab" role="tab" id="tab-baixar" aria-controls="shot-baixar" aria-selected="true" data-i18n="t_download">Baixar</button>
           <button class="tab" role="tab" id="tab-legendar" aria-controls="shot-legendar" aria-selected="false" tabindex="-1" data-i18n="t_subs">Legendar</button>
+          <button class="tab" role="tab" id="tab-editar" aria-controls="shot-editar" aria-selected="false" tabindex="-1" data-i18n="t_edit">Editar vídeo</button>
           <button class="tab" role="tab" id="tab-ferramentas" aria-controls="shot-ferramentas" aria-selected="false" tabindex="-1" data-i18n="t_tools">Ferramentas</button>
           <button class="tab" role="tab" id="tab-config" aria-controls="shot-config" aria-selected="false" tabindex="-1" data-i18n="t_settings">Configurações</button>
         </div>
@@ -155,6 +165,9 @@
         </figure>
         <figure class="shot window" role="tabpanel" id="shot-legendar" aria-labelledby="tab-legendar" hidden>
           <img src="assets/legendar-dark.png" width="1180" height="760" loading="lazy" alt="Página Legendar, com a transcrição local por Whisper" data-i18n-alt="alt_s2">
+        </figure>
+        <figure class="shot window" role="tabpanel" id="shot-editar" aria-labelledby="tab-editar" hidden>
+          <img src="assets/editar-dark.png" width="1180" height="760" loading="lazy" alt="Página Editar vídeo, com player, medidor de volume e linha do tempo" data-i18n-alt="alt_s5">
         </figure>
         <figure class="shot window" role="tabpanel" id="shot-ferramentas" aria-labelledby="tab-ferramentas" hidden>
           <img src="assets/ferramentas-light.png" width="1180" height="760" loading="lazy" alt="Página Ferramentas no tema claro, com as tarefas de vídeo e áudio" data-i18n-alt="alt_s3">
