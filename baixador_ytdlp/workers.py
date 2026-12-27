@@ -737,17 +737,81 @@ class EditWorker(QThread):
             self._process = None
 
 
+class CompressorSampleWorker(QThread):
+    """Mede numa amostra o quanto a estimativa do compressor errou (para o som do player)."""
+
+    measured = Signal(object, float)      # chave do pedido, correção em dB
+
+    def __init__(self, key, options: editor.EditOptions, pieces, plan: editor.AudioPlan,
+                 estimate: float, tc: Toolchain, parent=None):
+        super().__init__(parent)
+        self.key, self.options, self.pieces = key, options, pieces
+        self.plan, self.estimate, self.tc = plan, estimate, tc
+
+    def run(self) -> None:
+        try:
+            result = subprocess.run(
+                editor.loudness_command(self.tc.ffmpeg, self.options.source, self.pieces, self.plan),
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+                check=False, creationflags=CREATE_NO_WINDOW)
+            real = editor.parse_loudness(result.stderr.splitlines())
+        except (OSError, subprocess.SubprocessError):
+            real = None
+        self.measured.emit(self.key, 0.0 if real is None or real <= editor.SILENCE_LUFS
+                           else real - self.estimate)
+
+
+class ThumbnailStripWorker(QThread):
+    """Miniaturas do vídeo para a linha do tempo, uma por vez e na ordem pedida."""
+
+    ready = Signal(float, bytes)          # segundo do vídeo, imagem rgb24 de THUMB_SIZE
+
+    def __init__(self, source: Path, moments: list[float], tc: Toolchain, parent=None):
+        super().__init__(parent)
+        self.source, self.moments, self.tc = source, moments, tc
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def run(self) -> None:
+        width, height = editor.THUMB_SIZE
+        for moment in self.moments:
+            if self._cancelled.is_set():
+                return
+            try:
+                data = subprocess.run(
+                    editor.thumb_command(self.tc.ffmpeg, self.source, moment), capture_output=True,
+                    timeout=20, check=False, creationflags=CREATE_NO_WINDOW).stdout
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if len(data) == width * height * 3 and not self._cancelled.is_set():
+                self.ready.emit(moment, data)
+
+
 class WaveformWorker(QThread):
     """Lê a duração e o volume ao longo do vídeo para a linha do tempo da página Editar."""
 
     duration_ready = Signal(float)
     wave_ready = Signal(object)      # numpy.ndarray com o volume (RMS) a cada WAVE_STEP
+    loudness_ready = Signal(object)  # numpy.ndarray com o volume (LUFS) a cada LOUDNESS_STEP
 
     def __init__(self, source: Path, tc: Toolchain, parent=None):
         super().__init__(parent)
         self.source, self.tc = source, tc
         self._cancelled = threading.Event()
         self._process: subprocess.Popen | None = None
+
+    @staticmethod
+    def _read_loudness(stream, values: list[float]) -> None:
+        for line in stream:
+            name, _, number = line.partition(b"=")
+            if name == b"lavfi.r128.M":
+                try:
+                    values.append(float(number))
+                except ValueError:
+                    values.append(-120.0)
+        stream.close()
 
     def cancel(self) -> None:
         self._cancelled.set()
@@ -764,8 +828,13 @@ class WaveformWorker(QThread):
 
             process = self._process = popen_isolated(
                 editor.wave_command(self.tc.ffmpeg, self.source), stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-            assert process.stdout is not None
+                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+            assert process.stdout is not None and process.stderr is not None
+            # Duas saídas ao mesmo tempo: sem ler as duas, o FFmpeg pararia com uma delas cheia.
+            loudness: list[float] = []
+            reader = threading.Thread(target=self._read_loudness,
+                                      args=(process.stderr, loudness), daemon=True)
+            reader.start()
             step = int(editor.WAVE_RATE * editor.WAVE_STEP)
             chunk = step * 2 * 240          # um minuto de áudio por leitura
             levels = []
@@ -780,6 +849,7 @@ class WaveformWorker(QThread):
                     break
                 if time.monotonic() - shown > 0.7:   # a onda vai aparecendo enquanto lê
                     self.wave_ready.emit(np.concatenate(levels))
+                    self.loudness_ready.emit(np.array(loudness, dtype=np.float32))
                     shown = time.monotonic()
             if self._cancelled.is_set():
                 terminate_process_tree(process)
@@ -787,6 +857,9 @@ class WaveformWorker(QThread):
                 self.wave_ready.emit(np.concatenate(levels))
             process.stdout.close()
             process.wait()
+            reader.join(5)
+            if not self._cancelled.is_set():
+                self.loudness_ready.emit(np.array(loudness, dtype=np.float32))
         except Exception as exc:  # noqa: BLE001 - sem a onda, a linha do tempo ainda serve
             report_exception("forma de onda do vídeo", exc)
         finally:

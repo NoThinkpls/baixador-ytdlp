@@ -17,6 +17,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from baixador_ytdlp.config import Settings
+from baixador_ytdlp.editor import AudioPlan, Piece
 from baixador_ytdlp.gpu import GpuInfo
 from baixador_ytdlp.ui import editor_page, i18n
 from baixador_ytdlp.ui.editor_page import EditorPage
@@ -140,6 +141,62 @@ class EditorPageTests(unittest.TestCase):
         timeline.show_all()
         self.assertEqual(timeline.view, (0, 3600))
 
+    def test_player_recebe_os_ajustes_ou_o_original(self) -> None:
+        page = self.page
+        page.toolchain = MagicMock(ffmpeg="ffmpeg")
+        page.start_edit.setText("10:00")
+        page.end_edit.setText("30:00")
+        page._add_row("15:00", "16:00")
+        page._loudness_ready(page._loaded, np.full(36000, -30, dtype=np.float32))
+        with patch.object(page.player, "play") as play:
+            page.seek(930)                    # dentro do trecho tirado: vai para depois dele
+            page.play_button.click()
+            _ffmpeg, options, pieces, plan, position = play.call_args.args
+            self.assertEqual([(p.start, p.end) for p in pieces], [(600, 900), (960, 1800)])
+            self.assertEqual(position, 300)
+            self.assertAlmostEqual(plan.post_gain, 16, delta=0.5)      # de -30 para -14
+            self.assertGreater(options.fade_in, 0)
+            page._player_moved(301)
+            self.assertEqual(page.timeline.position, 961)
+            page.adjusted_switch.setChecked(False)
+            page._play()
+            _ffmpeg, options, pieces, plan, position = play.call_args.args
+            self.assertEqual((pieces[0].start, pieces[0].end, position), (0, 3600, 961))
+            self.assertEqual((plan.filters(), options.fade_in), (AudioPlan().filters(), 0))
+            page.seek(1000)
+            page.check_button.click()         # só há uma emenda: 3 s antes dela
+            self.assertEqual(play.call_args.args[4], 297)
+            self.assertTrue(page.adjusted_switch.isChecked())
+
+    def test_mudar_um_ajuste_tocando_vale_na_hora(self) -> None:
+        page = self.page
+        page.toolchain = MagicMock(ffmpeg="ffmpeg")
+        page.player._playing = True
+        page._replay_timer.stop()
+        page.fade_in_combo.setCurrentIndex(page.fade_in_combo.findData(3.0))
+        self.assertTrue(page._replay_timer.isActive())
+        with patch.object(page.player, "play") as play:
+            page._replay()
+        self.assertEqual(play.call_args.args[1].fade_in, 3.0)
+        page.player._playing = False
+
+    def test_sem_saida_de_som_do_qt_usa_o_player_do_sistema(self) -> None:
+        with patch.object(editor_page.player, "available", return_value=False):
+            page = EditorPage(self.cfg)
+        self.addCleanup(page.deleteLater)
+        self.assertTrue(page.play_button.isHidden())
+        self.assertFalse(page.watch_button.isHidden())
+
+    def test_onda_ajustada_mostra_o_ganho_e_os_fades(self) -> None:
+        timeline = self.page.timeline
+        timeline.set_wave(np.full(14400, 328, dtype=np.float32), 0.25)      # -40 dB
+        timeline.set_adjustment([Piece(100, 200)], AudioPlan(post_gain=20, limit=True), 10, 0)
+        self.assertEqual(timeline.adjusted[0], 0)                           # fora do vídeo final
+        self.assertAlmostEqual(timeline.adjusted[600], 40 / 60, delta=0.02)
+        self.assertLess(timeline.adjusted[401], timeline.adjusted[430])
+        timeline.add_thumb(150.0, bytes(96 * 54 * 3))
+        timeline.grab()
+
     def test_placa_de_video_encontrada_aparece_pelo_nome(self) -> None:
         self.page.set_gpu(GpuInfo(encoders=["h264_videotoolbox"]))
         self.assertIn("VideoToolbox", self.page.gpu_row.subtitle.text())
@@ -154,7 +211,7 @@ class EditorPageTests(unittest.TestCase):
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                         and node.func.id in {"tr", "Button", "Headline", "Muted", "SettingRow",
                                              "SectionLabel", "TextField", "PageHeader",
-                                             "IconButton"}):
+                                             "IconButton", "PrimaryButton"}):
                     texts = [arg.value for arg in node.args[1 if node.func.id == "IconButton"
                                                             else 0:][:2]
                              if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]

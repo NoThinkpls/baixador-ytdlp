@@ -6,23 +6,28 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QImage, QPainter
+from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter
 from PySide6.QtWidgets import (QBoxLayout, QFileDialog, QHBoxLayout, QSizePolicy, QVBoxLayout,
                                QWidget)
 
 from ..clips import format_clock
-from ..editor import (MAX_REMOVED, WATCH_SECONDS, WAVE_STEP, EditError, EditOptions,
-                      default_destination, kept_pieces, parse_moment, total_length)
+from ..editor import (LOUDNESS_STEP, MAX_REMOVED, WATCH_SECONDS, WAVE_STEP, AudioPlan, EditError,
+                      EditOptions, Piece, apply_plan, compressor_plan, default_destination,
+                      edited_to_source, estimated_plan, kept_levels, kept_pieces, loudness_of,
+                      parse_moment, sample_pieces, source_to_edited, total_length)
 from ..gpu import BACKEND_NAMES, backend_of
 from ..media_tools import available_destination, gpu_encoder_for
-from ..workers import EditWorker, WaveformWorker
-from . import theme
+from ..workers import (CompressorSampleWorker, EditWorker, ThumbnailStripWorker,
+                       WaveformWorker)
+from . import icons, player, theme
 from .clips_page import VIDEO_FILTER, FrameGrabber, field_time
 from .components import (Button, Divider, Headline, IconButton, InsetGroup, Muted, PageHeader,
                          PrimaryButton, ProgressBar, ScrollColumn, SectionLabel, Select,
                          SettingRow, Switch, TextField, Toast)
 from .i18n import tr
+from .player import LivePlayer
 from .timeline import Timeline
 
 FADES = [("Sem fade", 0.0), ("0,5 segundo", 0.5), ("1 segundo", 1.0), ("1,5 segundo", 1.5),
@@ -37,20 +42,35 @@ QUALITIES = [("Alta — recomendada", "high"), ("Equilibrada", "balanced"),
              ("Menor arquivo — perde detalhes", "small")]
 STEPS = [("−1 min", -60.0), ("−10 s", -10.0), ("−1 s", -1.0), ("+1 s", 1.0), ("+10 s", 10.0),
          ("+1 min", 60.0)]
+JOINT_LEAD = 3.0          # "Conferir cortes" toca a partir de 3 s antes da emenda
+METER_FLOOR = -60.0
 
 
 class FrameView(QWidget):
-    """O quadro do vídeo no ponto do cursor."""
+    """O vídeo: o quadro no ponto do cursor ou, tocando, a imagem do player."""
+
+    clicked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.image = QImage()
-        self.setFixedSize(QSize(416, 234))
+        self.playable = False        # mostra o botão de tocar por cima do quadro parado
+        self.setFixedSize(QSize(480, 270))
         self.setAccessibleName(tr("Quadro do vídeo no cursor"))
 
     def set_image(self, image: QImage) -> None:
         self.image = image
         self.update()
+
+    def set_playable(self, playable: bool) -> None:
+        self.playable = playable
+        self.setCursor(Qt.CursorShape.PointingHandCursor if playable
+                       else Qt.CursorShape.ArrowCursor)
+        self.update()
+
+    def mousePressEvent(self, event):  # noqa: N802 - assinatura do Qt
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
 
     def paintEvent(self, _event):  # noqa: N802 - assinatura do Qt
         painter = QPainter(self)
@@ -69,6 +89,70 @@ class FrameView(QWidget):
         painter.drawImage(QRectF((self.width() - size.width()) / 2,
                                  (self.height() - size.height()) / 2, size.width(),
                                  size.height()), self.image)
+        if self.playable:
+            middle = QRectF(self.rect()).center()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 140))
+            painter.drawEllipse(middle, 28, 28)
+            painter.drawPixmap(int(middle.x()) - 13, int(middle.y()) - 14,
+                               icons.pixmap("play", "#FFFFFF", 28))
+
+
+class LevelMeter(QWidget):
+    """Duas barras: o volume do original e o do som ajustado, no mesmo instante."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.before = self.after = METER_FLOOR
+        self.target: float | None = None
+        self.setFixedHeight(56)
+        self.setMinimumWidth(220)
+        self.setAccessibleName(tr("Medidor de volume"))
+        self.setToolTip(tr("Volume neste instante, antes e depois dos ajustes. O risco é o "
+                           "volume escolhido."))
+
+    def set_levels(self, before: float, after: float) -> None:
+        # Sobe na hora e desce devagar, como num medidor de mesa de som.
+        self.before = max(METER_FLOOR, before, self.before - 1.5)
+        self.after = max(METER_FLOOR, after, self.after - 1.5)
+        self.update()
+
+    def clear(self) -> None:
+        self.before = self.after = METER_FLOOR
+        self.update()
+
+    def set_target(self, target: float | None) -> None:
+        self.target = target
+        self.update()
+
+    def paintEvent(self, _event):  # noqa: N802 - assinatura do Qt
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setFont(theme.caption())
+        metrics = painter.fontMetrics()
+        names = (tr("Original"), tr("Ajustado"))
+        left = max(metrics.horizontalAdvance(name) for name in names) + 10
+        right = self.width() - metrics.horizontalAdvance("−60 dB") - 8
+        for index, (name, value) in enumerate(zip(names, (self.before, self.after), strict=True)):
+            top = index * 28 + 2
+            painter.setPen(theme.qcolor("text_secondary"))
+            painter.drawText(QRectF(0, top, left, 22), Qt.AlignmentFlag.AlignVCenter, name)
+            text = "—" if value <= METER_FLOOR else f"−{abs(value):.0f} dB"
+            painter.drawText(QRectF(right + 8, top, self.width() - right - 8, 22),
+                             Qt.AlignmentFlag.AlignVCenter, text)
+            bar = QRectF(left, top + 5, right - left, 12)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(theme.qcolor("field"))
+            painter.drawRoundedRect(bar, 4, 4)
+            share = (value - METER_FLOOR) / -METER_FLOOR
+            if share > 0:
+                painter.setBrush(theme.qcolor("text_tertiary" if index == 0 else "success"))
+                painter.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * min(1, share),
+                                               bar.height()), 4, 4)
+            if index == 1 and self.target is not None:
+                x = bar.left() + bar.width() * (self.target - METER_FLOOR) / -METER_FLOOR
+                painter.fillRect(QRectF(x - 1, bar.top() - 3, 2, bar.height() + 6),
+                                 theme.qcolor("warning"))
 
 
 class RemovedRow(QWidget):
@@ -132,6 +216,30 @@ class EditorPage(QWidget):
         self._waves: list[WaveformWorker] = []   # o atual por último; os cancelados até saírem
         self._previews: tempfile.TemporaryDirectory | None = None
         self._preview_count = 0
+        self._levels = np.zeros(0, dtype=np.float32)     # volume (LUFS) ao longo do original
+        self._corrections: dict[tuple, float] = {}       # erro da estimativa do compressor
+        self._correction = 0.0
+        self._sample: CompressorSampleWorker | None = None
+        self._thumbs: list[ThumbnailStripWorker] = []
+        self._live = player.available()                  # False = usa o player do sistema
+        self._playing_pieces: list[Piece] = []
+        self._playing_edited = True
+        self._shown_position = 0.0
+        self.player = LivePlayer(self)
+        self.player.position_changed.connect(self._player_moved)
+        self.player.level_changed.connect(self._player_level)
+        self.player.state_changed.connect(self._player_state)
+        self.player.failed.connect(self._player_failed)
+        self.player.muted.connect(lambda: self.status.setText(
+            tr("Nenhuma saída de som disponível: tocando só a imagem.")))
+        self._replay_timer = QTimer(self)
+        self._replay_timer.setSingleShot(True)
+        self._replay_timer.setInterval(180)
+        self._replay_timer.timeout.connect(self._replay)
+        self._sample_timer = QTimer(self)
+        self._sample_timer.setSingleShot(True)
+        self._sample_timer.setInterval(500)
+        self._sample_timer.timeout.connect(self._measure_compressor)
         self._frame_timer = QTimer(self)
         self._frame_timer.setSingleShot(True)
         self._frame_timer.setInterval(120)
@@ -142,6 +250,10 @@ class EditorPage(QWidget):
         self._load_timer.timeout.connect(self._load)
         self._build_ui()
         self._load_choices()
+        self.player.frame_ready.connect(self.frame.set_image)
+        for combo in (self.level_combo, self.compressor_combo, self.fade_in_combo,
+                      self.fade_out_combo, self.joint_combo):
+            combo.currentIndexChanged.connect(self._marks_changed)
         self._marks_changed()
 
     # ------------------------------------------------------------------ interface
@@ -204,12 +316,15 @@ class EditorPage(QWidget):
         self.top_line = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.top_line.setSpacing(18)
         self.frame = FrameView(host)
+        self.frame.clicked.connect(self._toggle_play)
         self.top_line.addWidget(self.frame, 0, Qt.AlignmentFlag.AlignTop)
         self.top_line.addWidget(self._cursor_panel(host), 1)
         column.addLayout(self.top_line)
 
         self.timeline = Timeline(host)
         self.timeline.seeked.connect(self.seek)
+        self.timeline.toggled.connect(self._toggle_play)
+        self.timeline.thumbs_needed.connect(self._load_thumbs)
         self.timeline.start_dragged.connect(lambda t: self._drag_mark(self.start_edit, t))
         self.timeline.end_dragged.connect(lambda t: self._drag_mark(self.end_edit, t))
         column.addWidget(self.timeline)
@@ -268,6 +383,10 @@ class EditorPage(QWidget):
         column.setSpacing(8)
         head = QHBoxLayout()
         head.setSpacing(8)
+        self.play_button = PrimaryButton("Tocar", "play", panel)
+        self.play_button.clicked.connect(self._toggle_play)
+        self.play_button.setVisible(self._live)
+        head.addWidget(self.play_button)
         head.addWidget(Headline("Cursor em", panel))
         self.position_edit = TextField("", panel)
         self.position_edit.setFixedWidth(120)
@@ -312,7 +431,25 @@ class EditorPage(QWidget):
         extra.addWidget(self.watch_button)
         extra.addStretch(1)
         column.addLayout(extra)
-        self._player_buttons += [self.begin_button, self.finish_button, self.cut_button]
+        self.adjusted_line = QWidget(panel)
+        adjusted = QHBoxLayout(self.adjusted_line)
+        adjusted.setContentsMargins(0, 2, 0, 0)
+        adjusted.setSpacing(10)
+        self.adjusted_switch = Switch(self.adjusted_line)
+        self.adjusted_switch.setChecked(True)
+        self.adjusted_switch.setAccessibleName(tr("Tocar com os ajustes"))
+        self.adjusted_switch.toggled.connect(self._restart_soon)
+        adjusted.addWidget(self.adjusted_switch)
+        adjusted.addWidget(Muted("Tocar com os ajustes", self.adjusted_line, wrap=False))
+        adjusted.addStretch(1)
+        self.adjusted_line.setToolTip(tr("Ligado: já com cortes, fades, volume e compressor. "
+                                         "Desligado: o vídeo original."))
+        self.meter = LevelMeter(panel)
+        for widget in (self.adjusted_line, self.meter):
+            widget.setVisible(self._live)
+            column.addWidget(widget)
+        self.watch_button.setVisible(not self._live)
+        self._player_buttons += [self.play_button, self.begin_button, self.finish_button, self.cut_button]
         return panel
 
     def _select(self, parent, choices) -> Select:
@@ -403,7 +540,9 @@ class EditorPage(QWidget):
         self.cancel_button = Button("Cancelar", "close", "ghost", bar)
         self.cancel_button.clicked.connect(self._cancel)
         self.check_button = Button("Conferir cortes", "play", "secondary", bar)
-        self.check_button.setToolTip(tr("Abre uma prévia só com o começo, as emendas e o fim"))
+        self.check_button.setToolTip(tr(
+            "Toca a próxima emenda, a partir de 3 segundos antes" if self._live
+            else "Abre uma prévia só com o começo, as emendas e o fim"))
         self.check_button.clicked.connect(self._check_joints)
         self.run_button = PrimaryButton("Salvar vídeo", "sparkle", bar)
         self.run_button.setMinimumWidth(150)
@@ -420,7 +559,7 @@ class EditorPage(QWidget):
     def resizeEvent(self, event):  # noqa: N802 - assinatura do Qt
         super().resizeEvent(event)
         # Em janela estreita os controles descem para baixo do quadro em vez de cortar.
-        narrow = self.width() < 860
+        narrow = self.width() < 920
         self.top_line.setDirection(QBoxLayout.Direction.TopToBottom if narrow
                                    else QBoxLayout.Direction.LeftToRight)
 
@@ -494,8 +633,12 @@ class EditorPage(QWidget):
         valid = bool(source) and Path(source).is_file()
         if not self.toolchain or (valid and source == self._loaded):
             return
-        for wave in self._waves:
-            wave.cancel()
+        self.player.stop()
+        for job in (*self._waves, *self._thumbs):
+            job.cancel()
+        self._levels = np.zeros(0, dtype=np.float32)
+        self._correction = 0.0
+        self.meter.clear()
         self._loaded = source if valid else ""
         self.duration = 0.0
         self._pending = None
@@ -514,6 +657,7 @@ class EditorPage(QWidget):
         self._waves.append(worker)
         worker.duration_ready.connect(lambda value, s=source: self._duration_ready(s, value))
         worker.wave_ready.connect(lambda levels, s=source: self._wave_ready(s, levels))
+        worker.loudness_ready.connect(lambda levels, s=source: self._loudness_ready(s, levels))
         worker.finished.connect(lambda w=worker: self._wave_finished(w))
         worker.start()
 
@@ -521,6 +665,7 @@ class EditorPage(QWidget):
         if worker in self._waves:
             self._waves.remove(worker)
         worker.deleteLater()
+        self._sample_timer.start()      # agora com o volume do vídeo inteiro
 
     def _duration_ready(self, source: str, duration: float) -> None:
         if source != self._loaded:
@@ -529,6 +674,7 @@ class EditorPage(QWidget):
         self.timeline.reset(duration)
         self._marks_changed()
         if duration:
+            self._set_live(player.available())
             self._frame_timer.start()
         else:
             self._show_error("Não foi possível ler a duração do vídeo.")
@@ -537,13 +683,197 @@ class EditorPage(QWidget):
         if source == self._loaded:
             self.timeline.set_wave(levels, WAVE_STEP)
 
+    def _loudness_ready(self, source: str, levels) -> None:
+        if source == self._loaded:
+            self._levels = levels
+            self._sound_changed()
+
+    def _load_thumbs(self, moments: list) -> None:
+        """Uma leva por vez: a nova (outro zoom ou outro vídeo) interrompe a anterior."""
+        if not self.toolchain or not self._loaded:
+            return
+        for job in self._thumbs:
+            job.cancel()
+        source = self._loaded
+        worker = ThumbnailStripWorker(Path(source), moments, self.toolchain, self)
+        self._thumbs.append(worker)
+        worker.ready.connect(lambda moment, data, s=source: self._thumb_ready(s, moment, data))
+        worker.finished.connect(lambda w=worker: self._thumbs_finished(w))
+        worker.start()
+
+    def _thumb_ready(self, source: str, moment: float, data: bytes) -> None:
+        if source == self._loaded:
+            self.timeline.add_thumb(moment, data)
+
+    def _thumbs_finished(self, worker: ThumbnailStripWorker) -> None:
+        if worker in self._thumbs:
+            self._thumbs.remove(worker)
+        worker.deleteLater()
+
+    # -------------------------------------------------------------- som ajustado
+    def _pieces(self) -> list[Piece] | None:
+        with contextlib.suppress(EditError):
+            return kept_pieces(self._options(), self.duration)
+        return None
+
+    def _plan(self, pieces: list[Piece]) -> AudioPlan:
+        return estimated_plan(self._options(), self._levels, pieces, self._correction)
+
+    def _sound_changed(self) -> None:
+        """Atualiza a onda ajustada e o texto do volume com o que está escolhido agora."""
+        pieces = self._pieces() if self.duration else None
+        if pieces is None:
+            return
+        options = self._options()
+        self.timeline.set_adjustment(pieces, self._plan(pieces), options.fade_in,
+                                     options.fade_out)
+        self.meter.set_target(None if options.leveling == "off" else float(options.leveling))
+        text = (f"{tr('Vídeo final')}: {format_clock(total_length(pieces))} · "
+                f"{tr('original')}: {format_clock(self.duration)}")
+        original = loudness_of(kept_levels(self._levels, pieces))
+        if original is not None:
+            target = original if options.leveling == "off" else float(options.leveling)
+            text += f" · {tr('volume')}: {original:.0f} → {target:.0f} LUFS".replace("-", "−")
+        self.summary.setText(text)
+
+    def _measure_compressor(self) -> None:
+        """Mede o compressor numa amostra; até lá, o player usa a estimativa."""
+        if self._sample is not None or self._waves or not self.toolchain or not len(self._levels):
+            return
+        pieces = self._pieces()
+        if pieces is None:
+            return
+        options = self._options()
+        if options.compressor == "off":
+            return
+        key = (self._loaded, options.compressor, tuple(pieces))
+        if key in self._corrections:
+            self._apply_correction(self._corrections[key])
+            return
+        plan = compressor_plan(options, loudness_of(kept_levels(self._levels, pieces)))
+        sample = sample_pieces(pieces)
+        estimate = loudness_of(apply_plan(kept_levels(self._levels, sample), plan))
+        if estimate is None:
+            return
+        worker = CompressorSampleWorker(key, options, sample, plan, estimate, self.toolchain, self)
+        self._sample = worker
+        worker.measured.connect(self._compressor_measured)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _compressor_measured(self, key, correction: float) -> None:
+        self._sample = None
+        self._corrections[key] = correction
+        self._sample_timer.start()       # aplica, ou mede de novo se algo mudou no meio
+
+    def _apply_correction(self, correction: float) -> None:
+        if abs(correction - self._correction) < 0.2:
+            return
+        self._correction = correction
+        self._sound_changed()
+        if self.player.playing:
+            self._restart_soon()
+
+    # ------------------------------------------------------------------- player
+    def _toggle_play(self) -> None:
+        if not self.duration or not self._live:
+            return
+        if self.player.playing:
+            self.player.stop()
+        else:
+            self._play()
+
+    def _play(self) -> None:
+        if not self.toolchain:
+            return
+        self._replay_timer.stop()
+        edited = self.adjusted_switch.isChecked()
+        with self._reporting():
+            if edited:
+                options = self._options()
+                pieces = kept_pieces(options, self.duration)
+                plan = self._plan(pieces)
+            else:
+                options = EditOptions(Path(self._loaded), Path("previa.mp4"), fade_in=0,
+                                      fade_out=0, leveling="off")
+                pieces, plan = [Piece(0.0, self.duration)], AudioPlan()
+            position = source_to_edited(pieces, self.timeline.position)
+            if position >= total_length(pieces) - 0.1:
+                position = 0.0           # no fim (ou depois dele), recomeça
+            self._playing_pieces, self._playing_edited = pieces, edited
+            self.player.play(Path(self.toolchain.ffmpeg), options, pieces, plan, position)
+
+    def _restart_soon(self, *_args) -> None:
+        if self.player.playing:
+            self._replay_timer.start()
+
+    def _replay(self) -> None:
+        if self.player.playing:
+            self._play()
+
+    def _player_moved(self, position: float) -> None:
+        if self._replay_timer.isActive():
+            return                       # a pessoa acabou de mexer no cursor
+        moment = edited_to_source(self._playing_pieces, position)
+        if abs(moment - self._shown_position) < 0.04:
+            return
+        self._shown_position = moment
+        self.timeline.set_position(moment)
+        if not self.position_edit.hasFocus():
+            self.position_edit.setText(field_time(int(moment)))
+
+    def _player_level(self, level: float) -> None:
+        index = int(self.timeline.position / LOUDNESS_STEP)
+        before = float(self._levels[index]) if index < len(self._levels) else METER_FLOOR
+        self.meter.set_levels(before, level)
+
+    def _player_state(self, playing: bool) -> None:
+        self.play_button.setText("Pausar" if playing else "Tocar")
+        self.play_button.set_icon_name("pause" if playing else "play")
+        self.frame.set_playable(self._live and bool(self.duration) and not playing)
+        if not playing:
+            self.meter.clear()
+            self.position_edit.setText(field_time(self.timeline.position))
+
+    def _player_failed(self, message: str) -> None:
+        """Volta ao quadro parado e ao player do sistema, só para este vídeo."""
+        self._set_live(False)
+        self._show_error(message)
+
+    def _set_live(self, live: bool) -> None:
+        self._live = live
+        for widget in (self.play_button, self.adjusted_line, self.meter):
+            widget.setVisible(live)
+        self.watch_button.setVisible(not live)
+        self.frame.set_playable(live and bool(self.duration))
+
+    def _play_joint(self) -> None:
+        """A próxima emenda depois do cursor; depois da última, volta à primeira."""
+        pieces = self._pieces()
+        if pieces is None:
+            self._play()                 # mostra o erro de tempo
+            return
+        starts = [piece.end for piece in pieces[:-1]] or [pieces[0].start + JOINT_LEAD]
+        ahead = [moment for moment in starts if moment - JOINT_LEAD > self.timeline.position + 0.5]
+        moment = max(0.0, (ahead or starts)[0] - JOINT_LEAD)
+        self.adjusted_switch.setChecked(True)
+        self.timeline.set_position(moment)
+        self._play()
+
+    def hideEvent(self, event):  # noqa: N802 - assinatura do Qt
+        super().hideEvent(event)
+        self.player.stop()               # trocar de aba não deixa o som tocando sozinho
+
     # ------------------------------------------------------------------ cursor
     def seek(self, moment: float) -> None:
         if not self.duration:
             return
         self.timeline.set_position(moment)
         self.position_edit.setText(field_time(self.timeline.position))
-        self._frame_timer.start()
+        if self.player.playing:
+            self._replay_timer.start()
+        else:
+            self._frame_timer.start()
 
     def _position_typed(self) -> None:
         try:
@@ -567,6 +897,8 @@ class EditorPage(QWidget):
 
     def _frame_ready(self, source: str, image: QImage, moment: float) -> None:
         self._grabber = None
+        if self.player.playing:
+            return
         if source == self._loaded and not image.isNull():
             self.frame.set_image(image)
         if source != self._loaded or moment != self.timeline.position:
@@ -637,9 +969,11 @@ class EditorPage(QWidget):
             self.summary.setText("")
         else:
             try:
-                final = total_length(kept_pieces(self._options(), self.duration))
-                self.summary.setText(f"{tr('Vídeo final')}: {format_clock(final)} · "
-                                     f"{tr('original')}: {format_clock(self.duration)}")
+                kept_pieces(self._options(), self.duration)
+                self._sound_changed()
+                self._sample_timer.start()
+                if self._playing_edited:
+                    self._restart_soon()
             except EditError as exc:
                 self.summary.setText(tr(str(exc)))
         self._update_enabled()
@@ -687,6 +1021,9 @@ class EditorPage(QWidget):
             self._start(options, "")
 
     def _check_joints(self) -> None:
+        if self._live:
+            self._play_joint()
+            return
         with self._reporting():
             options = replace(self._options(), destination=self._preview_path())
             kept_pieces(options, self.duration)
@@ -720,6 +1057,7 @@ class EditorPage(QWidget):
         if not self.toolchain:
             self._show_error("As dependências ainda não estão prontas.")
             return
+        self.player.stop()
         worker = EditWorker(options, self.toolchain, preview, self)
         self.worker = worker
         worker.progress.connect(lambda text: self.status.setText(tr(text)))
@@ -797,11 +1135,14 @@ class EditorPage(QWidget):
     def shutdown(self) -> None:
         self._load_timer.stop()
         self._frame_timer.stop()
-        for worker in (*self._waves, self.worker):
+        self._sample_timer.stop()
+        self.player.stop()
+        for worker in (*self._waves, *self._thumbs, self.worker):
             if worker is not None and worker.isRunning():
                 worker.cancel()
                 worker.wait(5000)
-        if self._grabber is not None and self._grabber.isRunning():
-            self._grabber.wait(3000)
+        for reader in (self._grabber, self._sample):
+            if reader is not None and reader.isRunning():
+                reader.wait(5000)
         if self._previews is not None:
             self._previews.cleanup()

@@ -6,14 +6,17 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from dataclasses import replace
+from enum import Enum
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+import numpy as np
+from PySide6.QtCore import QEventLoop, QObject, QTimer, Qt
 from PySide6.QtWidgets import QApplication
 
 from baixador_ytdlp import editor
@@ -22,7 +25,9 @@ from baixador_ytdlp.editor import (AudioPlan, Piece, EditError, EditOptions, com
                                    final_plan, kept_pieces, parse_loudness, parse_moment,
                                    preview_pieces, render_command, total_length)
 from baixador_ytdlp.tools import Toolchain
-from baixador_ytdlp.workers import EditWorker, WaveformWorker
+from baixador_ytdlp.ui.player import LivePlayer
+from baixador_ytdlp.workers import (CompressorSampleWorker, EditWorker, ThumbnailStripWorker,
+                                    WaveformWorker)
 
 FFMPEG, FFPROBE = shutil.which("ffmpeg"), shutil.which("ffprobe")
 
@@ -77,6 +82,30 @@ class TemposTests(unittest.TestCase):
                         {"video_codec": "av1", "destination": Path("a.mov")}):
             with self.subTest(changes), self.assertRaises(EditError):
                 editor.validate(options(**changes))
+
+
+class PlayerTests(unittest.TestCase):
+    PIECES = [Piece(10, 20, joint_out=True), Piece(30, 50, joint_in=True)]
+
+    def test_posicao_do_video_final_para_o_original_e_de_volta(self) -> None:
+        for edited, source in ((0, 10), (5, 15), (12, 32), (30, 50)):
+            self.assertAlmostEqual(editor.edited_to_source(self.PIECES, edited), source)
+            self.assertAlmostEqual(editor.source_to_edited(self.PIECES, source), edited)
+        self.assertEqual(editor.source_to_edited(self.PIECES, 25), 10)   # tirado: próxima parte
+        self.assertEqual(editor.source_to_edited(self.PIECES, 2), 0)
+
+    def test_tocar_do_meio_segue_do_ponto_certo(self) -> None:
+        rest = editor.pieces_from(self.PIECES, 12)
+        self.assertEqual([(piece.start, piece.end) for piece in rest], [(32, 50)])
+        many = [Piece(i * 10, i * 10 + 5) for i in range(40)]
+        self.assertEqual(len(editor.pieces_from(many, 0)), editor.MAX_LIVE_PIECES)
+
+    def test_amostra_do_compressor_fica_no_que_foi_mantido(self) -> None:
+        pieces = [Piece(100, 1000), Piece(2000, 2003), Piece(3000, 4000)]
+        sample = editor.sample_pieces(pieces)
+        self.assertEqual(len(sample), editor.SAMPLE_WINDOWS)
+        for item in sample:
+            self.assertTrue(any(p.start <= item.start < item.end <= p.end for p in pieces))
 
 
 class SomTests(unittest.TestCase):
@@ -231,6 +260,124 @@ class EditorComFfmpegRealTests(unittest.TestCase):
             self.assertEqual(len(errors), 1)
         self.assertEqual(existing.read_bytes(), b"da pessoa")
         self.assertFalse((self.root / "falha.mp4").exists())
+
+    def player_plan(self, **changes) -> tuple[EditOptions, list[Piece], AudioPlan]:
+        """O que a página faz ao tocar: volume do original, estimativa e amostra do compressor."""
+        base = replace(EditOptions(self.live, self.root / "x.mp4", start=20, end=50,
+                                   removed=((30.0, 35.0),)), **changes)
+        pieces = kept_pieces(base, 60.0)
+        worker = WaveformWorker(self.live, self.tc)
+        levels, corrections = [], []
+        worker.loudness_ready.connect(levels.append, Qt.ConnectionType.DirectConnection)
+        worker.run()
+        plan = compressor_plan(base, editor.loudness_of(editor.kept_levels(levels[-1], pieces)))
+        sample = editor.sample_pieces(pieces)
+        estimate = editor.loudness_of(
+            editor.apply_plan(editor.kept_levels(levels[-1], sample), plan))
+        measure = CompressorSampleWorker("k", base, sample, plan, estimate, self.tc)
+        measure.measured.connect(lambda _key, value: corrections.append(value),
+                                 Qt.ConnectionType.DirectConnection)
+        measure.run()
+        return base, pieces, editor.estimated_plan(base, levels[-1], pieces, corrections[0])
+
+    def test_player_toca_o_mesmo_que_o_arquivo_final(self) -> None:
+        choices = {"compressor": "strong", "joint": "dip", "leveling": "-14"}
+        base, pieces, plan = self.player_plan(**choices)
+        final = self.cut("igual-ao-player.mp4", **choices)
+        video, audio = editor.live_commands(Path(FFMPEG), base, pieces, plan, 0.0, 25.0)
+        sound = subprocess.run(audio, capture_output=True, check=True).stdout
+        self.assertAlmostEqual(len(sound) / 4 / editor.LIVE_RATE, 25.0, delta=0.1)
+        raw = self.root / "player.wav"
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "s16le", "-ar", str(editor.LIVE_RATE),
+                        "-ac", "2", "-i", "-", str(raw)], input=sound, check=True)
+        self.assertAlmostEqual(self.loudness(raw, 0, 25), self.loudness(final, 0, 25), delta=0.7)
+        picture = subprocess.run(video, capture_output=True, check=True).stdout
+        size = editor.LIVE_SIZE[0] * editor.LIVE_SIZE[1] * 3
+        self.assertAlmostEqual(len(picture) / size, 25 * editor.LIVE_FPS, delta=3)
+        for moment in (0.0, 0.5, 5.0, 10.0, 15.0, 24.5):     # fades, emenda e meio
+            start = round(moment * editor.LIVE_FPS) * size
+            shown = np.frombuffer(picture[start:start + size], dtype=np.uint8).mean()
+            with self.subTest(moment):
+                self.assertAlmostEqual(shown, self.brightness(final, moment), delta=14)
+
+    def test_player_comeca_no_meio_sem_repetir_o_fade(self) -> None:
+        base = EditOptions(self.live, self.root / "x.mp4", fade_in=3, fade_out=0)
+        rest = editor.pieces_from([Piece(20, 50)], 10)
+        video, _audio = editor.live_commands(Path(FFMPEG), base, rest, AudioPlan(), 10, 30)
+        with subprocess.Popen(video, stdout=subprocess.PIPE) as process:
+            frame = process.stdout.read(editor.LIVE_SIZE[0] * editor.LIVE_SIZE[1] * 3)
+            process.kill()
+        self.assertGreater(np.frombuffer(frame, dtype=np.uint8).mean(), 220)
+
+    def test_player_toca_ate_o_fim_e_encerra_o_ffmpeg(self) -> None:
+        player, loop = LivePlayer(), QEventLoop()
+        frames, positions, ended = [], [], []
+        player.frame_ready.connect(lambda _image: frames.append(player.position))
+        player.position_changed.connect(positions.append)
+        player.finished.connect(lambda: (ended.append(True), loop.quit()))
+        player.failed.connect(lambda _message: loop.quit())
+        QTimer.singleShot(15000, loop.quit)
+        pieces = [Piece(index * 2, index * 2 + 0.25) for index in range(8)]   # 2 levas
+        base = EditOptions(self.live, self.root / "x.mp4")
+        with patch("baixador_ytdlp.ui.player.HAS_SOUND", False):
+            player.play(Path(FFMPEG), base, pieces, AudioPlan(), 0.5)
+            loop.exec()
+        self.assertEqual(ended, [True])
+        self.assertFalse(player.playing)
+        self.assertGreater(len(frames), 20)
+        self.assertEqual(positions, sorted(positions))
+        self.assertAlmostEqual(positions[-1], 2.0, delta=0.01)
+        player.play(Path(FFMPEG), base, pieces, AudioPlan(), 0)
+        processes = [player._video.process, player._audio.process]
+        player.stop()
+        for process in processes:
+            process.wait(5)
+
+    def test_som_do_player_chega_na_placa(self) -> None:
+        """O erro do PySide6 vem de outro enum, só o nome bate: o player ficava mudo."""
+        sent = bytearray()
+
+        class Sink(QObject):
+            def __init__(self, _device, _format, parent) -> None:
+                super().__init__(parent)
+                self.began = time.monotonic()
+
+            def setBufferSize(self, _size) -> None: ...  # noqa: N802
+            def stop(self) -> None: ...
+            def start(self):
+                return MagicMock(write=lambda data: sent.extend(data) or len(data))
+
+            def error(self):
+                return Enum("Error", "NoError OpenError").NoError
+
+            def bytesFree(self) -> int:  # noqa: N802
+                return max(0, int((time.monotonic() - self.began + 0.3) * 192000) - len(sent))
+
+            def processedUSecs(self) -> int:  # noqa: N802
+                return int((time.monotonic() - self.began) * 1_000_000)
+
+        player, loop, muted = LivePlayer(), QEventLoop(), []
+        player.muted.connect(lambda: muted.append(True))
+        player.finished.connect(loop.quit)
+        QTimer.singleShot(10000, loop.quit)
+        with patch("baixador_ytdlp.ui.player.QAudioSink", Sink), \
+                patch("baixador_ytdlp.ui.player.QMediaDevices") as devices:
+            devices.defaultAudioOutput.return_value.isNull.return_value = False
+            player.play(Path(FFMPEG), EditOptions(self.live, self.root / "x.mp4", fade_in=0,
+                                                  fade_out=0), [Piece(5, 6)], AudioPlan(), 0)
+            loop.exec()
+        self.assertEqual(muted, [])
+        self.assertAlmostEqual(len(sent) / 192000, 1.0, delta=0.05)
+        self.assertGreater(np.abs(np.frombuffer(bytes(sent), dtype=np.int16)).max(), 3000)
+
+    def test_miniaturas_na_ordem_pedida(self) -> None:
+        worker = ThumbnailStripWorker(self.live, [30.0, 5.0], self.tc)
+        thumbs = []
+        worker.ready.connect(lambda moment, data: thumbs.append((moment, max(data[:300]))),
+                             Qt.ConnectionType.DirectConnection)
+        worker.run()
+        self.assertEqual([moment for moment, _ in thumbs], [30.0, 5.0])
+        self.assertGreater(thumbs[0][1], 220)
 
     def test_forma_de_onda_mostra_onde_a_musica_acaba(self) -> None:
         worker = WaveformWorker(self.live, self.tc)

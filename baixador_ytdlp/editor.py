@@ -10,6 +10,8 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import numpy as np
+
 from .gpu import UPLOAD_FILTER, backend_of, device_args, quality_args
 from .media_tools import (COMPRESS_CRF, EVEN_SIZE_FILTER, INPUT_PROTOCOLS, TIME_RE, MediaToolError,
                           _ffmpeg_path, available_destination, time_seconds)
@@ -209,6 +211,76 @@ def parse_loudness(lines: list[str]) -> float | None:
     return None
 
 
+# ------------------------------------------------------- volume ao longo do vídeo
+LOUDNESS_STEP = 0.1      # o ebur128 dá um valor (janela de 400 ms) a cada 100 ms
+_KNEE_FREE = {"light": (-20.0, 2.0), "medium": (-24.0, 3.0), "strong": (-28.0, 5.0)}
+
+
+def loudness_of(levels: np.ndarray) -> float | None:
+    """Volume integrado (ITU-R BS.1770) a partir dos blocos de 400 ms, com as duas travas."""
+    loud = levels[np.isfinite(levels) & (levels > -70.0)]
+    if not len(loud):
+        return None
+    power = 10 ** (loud / 10)
+    gated = power[loud > 10 * np.log10(power.mean()) - 10.0]
+    return float(10 * np.log10(gated.mean())) if len(gated) else None
+
+
+def kept_levels(levels: np.ndarray, pieces: list[Piece]) -> np.ndarray:
+    """Só os blocos dos pedaços mantidos (o que saiu não pode puxar a média).
+
+    Cada valor cobre os 400 ms anteriores a ele: os três primeiros de um pedaço ainda teriam
+    som de antes do corte.
+    """
+    parts = [levels[round(piece.start / LOUDNESS_STEP) + 3:round(piece.end / LOUDNESS_STEP)]
+             for piece in pieces]
+    return np.concatenate(parts) if parts else levels[:0]
+
+
+def apply_plan(levels: np.ndarray, plan: AudioPlan) -> np.ndarray:
+    """Volume estimado depois do compressor e do ganho, bloco a bloco."""
+    result = levels + plan.pre_gain if plan.compressor != "off" else levels
+    if plan.compressor != "off":
+        threshold, ratio = _KNEE_FREE[plan.compressor]
+        result = np.where(result > threshold, threshold + (result - threshold) / ratio, result)
+    return result + plan.post_gain
+
+
+def estimated_plan(options: EditOptions, levels: np.ndarray, pieces: list[Piece],
+                   correction: float = 0.0) -> AudioPlan:
+    """O mesmo plano do arquivo final, na hora e sem ler o vídeo de novo.
+
+    O volume original é exato; o efeito do compressor é estimado pela curva dele, e
+    ``correction`` é o quanto a estimativa errou numa amostra real (ver ``sample_pieces``).
+    """
+    if not wants_audio_work(options):
+        return AudioPlan()
+    kept = kept_levels(levels, pieces)
+    original = loudness_of(kept)
+    plan = compressor_plan(options, original)
+    measured = loudness_of(apply_plan(kept, plan))
+    return final_plan(options, plan, original,
+                      None if measured is None else measured + correction)
+
+
+SAMPLE_WINDOWS = 8
+SAMPLE_SECONDS = 8.0
+
+
+def sample_pieces(pieces: list[Piece]) -> list[Piece]:
+    """Até 8 janelas de 8 s espalhadas: medem o compressor em 1 ou 2 s, não no vídeo inteiro."""
+    total = total_length(pieces)
+    if total <= SAMPLE_WINDOWS * SAMPLE_SECONDS:
+        return [Piece(piece.start, piece.end) for piece in pieces]
+    result = []
+    for index in range(SAMPLE_WINDOWS):
+        moment = edited_to_source(pieces, total * (index + 0.5) / SAMPLE_WINDOWS)
+        piece = next(item for item in pieces if item.start <= moment <= item.end)
+        start = max(piece.start, min(moment, piece.end - SAMPLE_SECONDS))
+        result.append(Piece(start, min(piece.end, start + SAMPLE_SECONDS)))
+    return result
+
+
 # ------------------------------------------------------------------------ comandos
 
 def _inputs(source: Path, pieces: list[Piece]) -> list[str]:
@@ -319,6 +391,97 @@ WAVE_STEP = 0.25         # segundos por ponto: 3 horas = 43 mil pontos
 
 
 def wave_command(ffmpeg: Path, source: Path) -> list[str]:
+    """Som em mono na saída padrão e o volume (``M:`` do ebur128) na saída de erros."""
+    graph = ("[0:a:0]asplit[w][l];[l]ebur128=metadata=1:framelog=quiet,"
+             "ametadata=mode=print:key=lavfi.r128.M:file=pipe\\\\:2,anullsink")
     return [str(ffmpeg), "-v", "error", "-nostdin", *INPUT_PROTOCOLS, "-i", _ffmpeg_path(source),
-            "-vn", "-sn", "-dn", "-map", "0:a:0", "-ac", "1", "-ar", str(WAVE_RATE),
+            "-filter_complex", graph, "-map", "[w]", "-ac", "1", "-ar", str(WAVE_RATE),
             "-f", "s16le", "pipe:1"]
+
+
+# ------------------------------------------------------------------ player ao vivo
+LIVE_SIZE = (640, 360)
+LIVE_FPS = 30
+LIVE_RATE = 48000
+MAX_LIVE_PIECES = 6      # cada pedaço abre o arquivo; o player emenda o resto depois
+
+
+def edited_to_source(pieces: list[Piece], moment: float) -> float:
+    """Segundo do vídeo final → segundo do original (para o cursor da linha do tempo)."""
+    for piece in pieces:
+        if moment < piece.length:
+            return piece.start + max(0.0, moment)
+        moment -= piece.length
+    return pieces[-1].end
+
+
+def source_to_edited(pieces: list[Piece], moment: float) -> float:
+    """Segundo do original → do vídeo final; num trecho que sai, o começo do próximo pedaço."""
+    passed = 0.0
+    for piece in pieces:
+        if moment < piece.end:
+            return passed + max(0.0, moment - piece.start)
+        passed += piece.length
+    return passed
+
+
+def pieces_from(pieces: list[Piece], moment: float) -> list[Piece]:
+    """O que falta tocar a partir de ``moment`` (em segundos do vídeo final)."""
+    result: list[Piece] = []
+    for piece in pieces:
+        if moment >= piece.length:
+            moment -= piece.length
+            continue
+        # Entrando no meio do pedaço, a escurecida da emenda anterior já passou.
+        result.append(replace(piece, start=piece.start + moment,
+                              joint_in=piece.joint_in and moment <= 0))
+        moment = 0.0
+    return result[:MAX_LIVE_PIECES]
+
+
+def live_commands(ffmpeg: Path, options: EditOptions, pieces: list[Piece], plan: AudioPlan,
+                  offset: float, total: float) -> tuple[list[str], list[str]]:
+    """Dois FFmpeg (imagem e som crus) com os mesmos filtros do arquivo final.
+
+    ``offset`` é onde ``pieces`` começa dentro do vídeo final: os fades são contados pelo vídeo
+    inteiro, então tocar do meio não refaz o fade in.
+    """
+    width, height = LIVE_SIZE
+    dip = DIP_SECONDS if options.joint == "dip" else 0.0
+    count = len(pieces)
+    small = (f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear,"
+             f"pad={width}:{height}:-1:-1,setsar=1")
+    parts = []
+    for index, piece in enumerate(pieces):
+        chain = [small, *_fades("fade", piece.length, dip if piece.joint_in else 0.0,
+                                dip if piece.joint_out else 0.0)]
+        parts.append(f"[{index}:v:0]{','.join(chain)}[v{index}]")
+    joined = "".join(f"[v{index}]" for index in range(count))
+    fades = _fades("fade", total, options.fade_in, options.fade_out)
+    chain = [f"concat=n={count}:v=1:a=0", f"fps={LIVE_FPS}", f"setpts=PTS+{offset:.3f}/TB", *fades,
+             f"setpts=PTS-{offset:.3f}/TB"]
+    parts.append(f"{joined}{','.join(chain)}[v]")
+    base = [str(ffmpeg), "-v", "error", "-nostdin", *_inputs(options.source, pieces),
+            "-filter_complex"]
+    video = [*base, ";".join(parts), "-map", "[v]", "-pix_fmt", "rgb24", "-f", "rawvideo",
+             "pipe:1"]
+    joined = "".join(f"[a{index}]" for index in range(count))
+    chain = [f"concat=n={count}:v=0:a=1", *plan.filters(),
+             f"asetpts=PTS+{offset:.3f}/TB",
+             *_fades("afade", total, options.fade_in, options.fade_out),
+             f"asetpts=PTS-{offset:.3f}/TB"]
+    graph = ";".join([*_audio_graph(pieces, options.joint), f"{joined}{','.join(chain)}[a]"])
+    audio = [*base, graph, "-map", "[a]", "-ar", str(LIVE_RATE), "-ac", "2", "-f", "s16le",
+             "pipe:1"]
+    return video, audio
+
+
+THUMB_SIZE = (96, 54)
+
+
+def thumb_command(ffmpeg: Path, source: Path, moment: float) -> list[str]:
+    width, height = THUMB_SIZE
+    return [str(ffmpeg), "-v", "error", "-nostdin", "-ss", f"{moment:.3f}", "-noaccurate_seek",
+            *INPUT_PROTOCOLS, "-i", _ffmpeg_path(source), "-an", "-frames:v", "1", "-vf",
+            f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}",
+            "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]

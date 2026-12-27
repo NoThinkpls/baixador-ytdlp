@@ -123,10 +123,10 @@ A lista completa está na [documentação oficial de sites suportados do yt-dlp]
 - Para transformar uma live, aula ou palestra longa no vídeo que vai ser publicado: marque o **começo** e o **fim**, **tire trechos do meio** (até 40) e salve. Tudo sai num arquivo só, na resolução do original, que nunca é alterado.
 - **Linha do tempo** com o volume do vídeo (dá para ver onde a música termina e a fala começa) e o quadro no ponto do cursor. As marcas podem ser arrastadas, postas no cursor ou digitadas em `hh:mm:ss`.
 - **Som**: nivelar em -14 (YouTube), -16 ou -23 LUFS, medindo só o que fica no vídeo, e compressor leve, médio ou forte para aproximar a voz baixa da alta. **Fade in** e **fade out** de imagem e som, e emenda em corte seco ou com uma escurecida rápida.
-- **Assistir daqui** abre 20 segundos no seu player e **Conferir cortes** abre uma prévia só com o começo, as emendas e o fim, antes de gerar o arquivo inteiro.
+- **Player na página**: toca o vídeo já com os cortes, fades, volume e compressor escolhidos, com medidor de volume antes e depois. Uma chave compara com o original e **Conferir cortes** toca cada emenda. A linha do tempo mostra miniaturas, a onda original e a ajustada e os fades.
 - H.264, H.265 ou AV1 em MP4, MKV ou MOV (MOV sem AV1), por NVENC, AMF, Quick Sync, VAAPI ou VideoToolbox quando houver, com a CPU de reserva.
 - O vídeo baixado abre direto na edição pelo botão de tesoura da Fila e do Histórico, e o resultado pode seguir para a legenda com um clique.
-- Limitações: aceita arquivos do computador (baixe o link antes); a página mostra quadros, não toca o vídeo dentro do app; o vídeo é sempre recodificado; só a primeira faixa de áudio é usada.
+- Limitações: aceita arquivos do computador (baixe o link antes); a imagem do player é reduzida (640×360) e o volume dele é calculado antes por amostra, então pode variar um pouco do arquivo final; o vídeo é sempre recodificado; só a primeira faixa de áudio é usada.
 
 ### Cortes verticais
 
