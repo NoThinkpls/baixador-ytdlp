@@ -154,6 +154,7 @@ A lista completa está na [documentação oficial de sites suportados do yt-dlp]
 
 - Tema claro e escuro, **português e inglês**, barra lateral compacta e ícones próprios.
 - Progresso na barra de tarefas do Windows, bandeja do sistema e opção de continuar em segundo plano.
+- O computador não dorme sozinho enquanto há tarefa rodando (dá para desligar). Fechar a tampa ainda suspende; no Linux, depende do systemd.
 - Atualização do app no Windows e no Mac, com SHA-256 (e assinatura Ed25519 nas releases assinadas) conferido antes de instalar; no Linux o app avisa da versão nova e abre a página de download.
 
 <div align="center">

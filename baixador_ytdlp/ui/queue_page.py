@@ -754,5 +754,9 @@ class QueuePage(QWidget):
         self._refresh_summary()
         self._emit_overall()
 
+    def is_running(self) -> bool:
+        """Há download rodando agora (itens pausados ou à espera não contam)."""
+        return self._running() > 0
+
     def has_pending_work(self) -> bool:
         return bool(self.pending) or any(job.active for job in self.jobs.values())

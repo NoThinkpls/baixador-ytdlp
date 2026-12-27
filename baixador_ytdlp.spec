@@ -10,6 +10,9 @@ av_datas, av_binaries, av_hidden = collect_all('av')
 cudart_datas, cudart_binaries, cudart_hidden = collect_all('nvidia.cuda_runtime')
 cublas_datas, cublas_binaries, cublas_hidden = collect_all('nvidia.cublas')
 cudnn_datas, cudnn_binaries, cudnn_hidden = collect_all('nvidia.cudnn')
+# Só atenção e RNN; o CTranslate2 usa apenas convolução (282 MB a menos).
+cudnn_binaries = [item for item in cudnn_binaries if 'cudnn_adv64_' not in item[0]]
+cudnn_datas = [item for item in cudnn_datas if 'cudnn_adv64_' not in item[0]]
 metadata_datas = [item for name in (
     'faster-whisper', 'ctranslate2', 'av', 'onnxruntime', 'tokenizers',
     'huggingface-hub', 'nvidia-cuda-runtime-cu12', 'nvidia-cublas-cu12',

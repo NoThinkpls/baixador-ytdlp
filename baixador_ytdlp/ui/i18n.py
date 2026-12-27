@@ -140,6 +140,9 @@ EN: dict[str, str] = {
     "Cookies do navegador": "Browser cookies", "Codec da conversão": "Conversion codec",
     "Converter após baixar (GPU)": "Convert after downloading (GPU)",
     "Detectar link na área de transferência": "Detect links in the clipboard",
+    "Não deixar o computador dormir": "Keep the computer awake",
+    "Vale só enquanto há download, legenda, corte ou edição em andamento. A tela ainda pode apagar.":
+        "Only while a download, transcription, clip or edit is running. The screen can still turn off.",
     "Downloads simultâneos": "Simultaneous downloads", "Duração dos blocos": "Caption duration",
     "Efeito Mica na janela": "Mica window effect", "Embutir as legendas no vídeo": "Embed subtitles in video",
     "Embutir capa": "Embed cover art", "Embutir capítulos": "Embed chapters",

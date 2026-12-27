@@ -13,7 +13,7 @@ from .plataforma import is_macos, is_windows, pasta_dados_usuario, pasta_do_exec
 
 APP_NAME = "baixador-ytdlp"
 APP_ID = "BaixadorYtdlp"
-APP_VERSION = "1.18.1"
+APP_VERSION = "1.18.2"
 IS_WINDOWS = is_windows()
 
 
@@ -223,6 +223,7 @@ class Settings:
     proxy: str = ""
     taskbar_progress: bool = True    # progresso no ícone da barra de tarefas
     tray_notifications: bool = True # conclusão também aparece na bandeja do sistema
+    keep_awake: bool = True         # não deixa o computador dormir com tarefa rodando
     close_to_tray: bool = False      # fechar esconde a janela e mantém tarefas ativas
     history_enabled: bool = True
     history_limit: int = 200
