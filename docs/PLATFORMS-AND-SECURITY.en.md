@@ -34,7 +34,7 @@ At first launch, yt-dlp, FFmpeg, and Deno are obtained from official sources und
 
 Downloads mainly depend on network speed. Captioning uses CUDA with compatible NVIDIA hardware and CPU/int8 as a fallback. On Apple Silicon, it uses **MLX Whisper** on the integrated GPU; if MLX cannot start, it falls back to CPU/NEON and uses only the performance cores reported by macOS. Video conversion can use NVENC or AMD AMF on Windows and VideoToolbox on macOS when the installed FFmpeg supports them.
 
-On Windows, the CUDA libraries are not part of the installer. With an NVIDIA GPU and a CUDA 12 driver, the first captioning job downloads about 1 GB (1.5 GB on disk) from NVIDIA's official PyPI packages; it happens only once, and app updates do not repeat it. If the download fails or is turned off in the captioning options, captioning uses the CPU. Users upgrading from 1.18 or earlier keep using the libraries already installed.
+On Windows, the CUDA libraries are not part of the installer. With an NVIDIA GPU and a CUDA 12 driver, the first captioning job downloads about 1 GB (1.5 GB on disk) from NVIDIA's official PyPI packages; it happens only once, and app updates do not repeat it. If the download fails or is turned off in the captioning options, captioning uses the CPU. Users upgrading from 1.18.2 or earlier keep using the libraries already installed.
 
 The first use of each Whisper model downloads its weights to local app data. The model manager can download them in advance, show progress, and remove them later. Audio and video are never sent to a remote transcription service. A persistent, isolated caption process retains the loaded model for following queue items when compatible.
 

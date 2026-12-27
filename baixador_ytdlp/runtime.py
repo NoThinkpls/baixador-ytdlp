@@ -133,7 +133,7 @@ def _cuda_dll_dirs(root: Path) -> tuple[Path, ...]:
 def _embedded_roots() -> list[Path]:
     """Raízes possíveis das DLLs: pasta baixada, distribuição congelada ou desenvolvimento.
 
-    A pasta do executável continua na busca porque quem atualiza de uma versão até a 1.18
+    A pasta do executável continua na busca porque quem atualiza de uma versão até a 1.18.2
     já tem as DLLs ali e não precisa baixá-las.
     PyInstaller fornece ``_MEIPASS``; no Nuitka as bibliotecas ficam ao lado do
     executável. Ao aceitar ambos, o carregador de CUDA continua sendo uma

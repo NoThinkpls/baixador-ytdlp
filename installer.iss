@@ -5,7 +5,7 @@
 #define AppName "baixador-ytdlp"
 ; A versão pode vir da linha de comando: ISCC /DAppVersion=1.2.3 installer.iss
 #ifndef AppVersion
-#define AppVersion "1.19.0"
+#define AppVersion "1.18.3"
 #endif
 #define AppExe "baixador-ytdlp.exe"
 
@@ -45,7 +45,7 @@ Source: "dist\{#AppName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 ; Remover a cópia anterior evita módulos órfãos ao migrar para o Nuitka.
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
-; Até a 1.18 as DLLs CUDA vinham no instalador. Quem tem placa NVIDIA continua usando essa
+; Até a 1.18.2 as DLLs CUDA vinham no instalador. Quem tem placa NVIDIA continua usando essa
 ; cópia (o app não baixa de novo); nas demais máquinas ela só ocupa 1,5 GB.
 Type: filesandordirs; Name: "{app}\nvidia"; Check: not HasNvidiaDriver
 Type: files; Name: "{app}\nvidia\cudnn\bin\cudnn_adv64_9.dll"

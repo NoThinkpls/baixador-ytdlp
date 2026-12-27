@@ -76,7 +76,7 @@ class CudaStackTests(unittest.TestCase):
             self.assertIn(f'("{name}", "{version}")', script)
 
     def test_troca_de_versao_apaga_as_dlls_do_instalador_antigo(self) -> None:
-        # Até a 1.18 estas DLLs vinham em {app}\nvidia e o app ainda as aproveita.
+        # Até a 1.18.2 estas DLLs vinham em {app}\nvidia e o app ainda as aproveita.
         bundled = ("nvidia-cuda-runtime-cu12==12.8.90", "nvidia-cublas-cu12==12.8.4.1",
                    "nvidia-cudnn-cu12==9.10.2.21")
         if bundled != cuda_manifest.PACKAGES:

@@ -3,7 +3,7 @@
 Todas as mudanças relevantes deste projeto serão registradas aqui, seguindo o
 formato Keep a Changelog.
 
-## [1.19.0] - 2026-12-27
+## [1.18.3] - 2026-12-27
 
 ### Alterado
 
