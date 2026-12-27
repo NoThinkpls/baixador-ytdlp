@@ -27,7 +27,6 @@ de cada pacote empacotado estão em `THIRD_PARTY_LICENSES.md`, gerado no CI por
   `assets/models/LICENSE-LR-ASD.txt`. Fonte: https://github.com/Junhua-Liao/LR-ASD
 - tokenizers e huggingface-hub — Apache-2.0.
 - NumPy — BSD-3-Clause.
-- CUDA Runtime, cuBLAS e cuDNN (Windows) — termos de redistribuição da NVIDIA.
 - MLX e mlx-whisper (macOS) — MIT.
 - certifi — MPL-2.0.
 - Send2Trash — BSD-3-Clause.
@@ -38,4 +37,6 @@ de cada pacote empacotado estão em `THIRD_PARTY_LICENSES.md`, gerado no CI por
 - FFmpeg (builds GPL do BtbN no Windows/Linux e do Tyrrrz/FFmpegBin no macOS) —
   GPL; SHA-256 conferido pelo digest da API de Releases.
 - Deno — MIT; SHA-256 conferido.
+- CUDA Runtime, cuBLAS e cuDNN (Windows, só com placa NVIDIA) — licenças da NVIDIA; baixados dos
+  pacotes oficiais `nvidia-*-cu12` no PyPI, com SHA-256 fixado no app.
 - Pesos do Whisper (Systran, mobiuslabsgmbh, mlx-community) — MIT; revisões fixadas.

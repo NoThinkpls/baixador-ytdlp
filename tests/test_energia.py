@@ -100,12 +100,5 @@ class MainWindowKeepAwakeTests(unittest.TestCase):
         self.assertFalse(self._wanted())
 
 
-class CudnnPackageTests(unittest.TestCase):
-    def test_pacote_sai_sem_a_dll_de_atencao(self) -> None:
-        for name in ("build.ps1", ".github/workflows/build.yml"):
-            self.assertIn("-Filter 'cudnn_adv64_*.dll' -File -Recurse | Remove-Item",
-                          (ROOT / name).read_text(encoding="utf-8"), name)
-
-
 if __name__ == "__main__":
     unittest.main()

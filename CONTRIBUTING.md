@@ -22,7 +22,11 @@ python scripts/sync_version.py   # após mudar APP_VERSION
 Os `requirements*.txt` são as **entradas**; o CI instala somente os `.lock`,
 com hashes. Ao mudar uma versão, rode `scripts/update_locks.sh` (requer `uv`) e
 commite os locks junto — o job `locks-in-sync` falha se eles divergirem.
-CTranslate2 e os pacotes NVIDIA sobem sempre juntos. O CTranslate2 ≥ 4.5 usa
+As DLLs CUDA não passam pelos requirements: o app as baixa na máquina de quem tem placa
+NVIDIA, pelas posições e hashes de `baixador_ytdlp/cuda_manifest.py`. CTranslate2 e os
+pacotes NVIDIA sobem sempre juntos: troque as versões em `scripts/update_cuda_manifest.py`,
+rode o script e acrescente ao `[InstallDelete]` do `installer.iss` a remoção de `{app}\nvidia`
+sem condição (as DLLs que vieram no instalador até a 1.18 deixam de servir). O CTranslate2 ≥ 4.5 usa
 cuDNN 9 e o wheel dele traz o `cudnn64_9.dll` de uma versão exata (4.8.2 →
 9.10.2.21); `nvidia-cudnn-cu12` precisa ser essa mesma versão. Depois de trocar,
 rode o build numa máquina com GPU NVIDIA: o autoteste carrega o cuDNN e cria um

@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from baixador_ytdlp import runtime
+from baixador_ytdlp import cuda_manifest, runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 # cudnn64_9.dll distribuído dentro do wheel Windows de cada CTranslate2. O
@@ -42,7 +42,7 @@ class CudaStackTests(unittest.TestCase):
 
     def test_requirements_casam_ctranslate2_e_cudnn(self) -> None:
         ct2 = self.requirements["ctranslate2"]
-        cudnn = self.requirements["nvidia-cudnn-cu12"]
+        cudnn = dict(item.split("==") for item in cuda_manifest.PACKAGES)["nvidia-cudnn-cu12"]
         self.assertEqual(int(cudnn.split(".")[0]), runtime.required_cudnn_major(ct2))
         self.assertIn(ct2, CT2_BUNDLED_CUDNN,
                       "Nova versão do CTranslate2: confira o cudnn64_9.dll do wheel "
@@ -50,24 +50,44 @@ class CudaStackTests(unittest.TestCase):
         self.assertEqual(cudnn, CT2_BUNDLED_CUDNN[ct2])
 
     def test_lock_windows_reflete_os_requirements(self) -> None:
-        for name in ("ctranslate2", "faster-whisper", "nvidia-cuda-runtime-cu12",
-                     "nvidia-cublas-cu12", "nvidia-cudnn-cu12"):
+        for name in ("ctranslate2", "faster-whisper"):
             self.assertEqual(self.lock.get(name), self.requirements[name], name)
+        self.assertFalse([name for name in self.lock if name.startswith("nvidia-")])
 
     def test_constantes_do_runtime_refletem_os_requirements(self) -> None:
-        for requirement in (*runtime.PACKAGES, *runtime.CUDA_PACKAGES):
+        for requirement in runtime.PACKAGES:
             name, version = requirement.split("==")
             self.assertEqual(self.requirements[name.lower()], version, name)
 
-    def test_build_confere_as_dlls_da_versao_certa(self) -> None:
+    def test_manifesto_traz_todas_as_dlls_exigidas(self) -> None:
+        names = {item.path.rsplit("/", 1)[1] for item in cuda_manifest.FILES}
         major = runtime.required_cudnn_major(self.requirements["ctranslate2"])
-        wrong = 8 if major == 9 else 9
-        for path in (ROOT / "build.ps1", ROOT / ".github" / "workflows" / "build.yml"):
-            content = path.read_text(encoding="utf-8")
-            self.assertIn(f"'cudnn64_{major}.dll'", content, path.name)
-            self.assertIn(f"'cudnn_cnn64_{major}.dll'" if major == 9
-                          else "'cudnn_cnn_infer64_8.dll'", content, path.name)
-            self.assertNotIn(f"cudnn64_{wrong}.dll", content, path.name)
+        required, _optional = runtime._CUDNN_VARIANTS[major]
+        self.assertLessEqual({*runtime._CUDA_CORE_DLLS, *required}, names)
+        versions = [item.split("==")[1] for item in cuda_manifest.PACKAGES]
+        for item in cuda_manifest.FILES:
+            self.assertTrue(any(f"-{version}-" in item.url for version in versions), item.path)
+            self.assertTrue(item.url.startswith("https://files.pythonhosted.org/"), item.path)
+
+    def test_manifesto_e_script_tem_as_mesmas_versoes(self) -> None:
+        script = (ROOT / "scripts" / "update_cuda_manifest.py").read_text(encoding="utf-8")
+        for item in cuda_manifest.PACKAGES:
+            name, version = item.split("==")
+            self.assertIn(f'("{name}", "{version}")', script)
+
+    def test_troca_de_versao_apaga_as_dlls_do_instalador_antigo(self) -> None:
+        # Até a 1.18 estas DLLs vinham em {app}\nvidia e o app ainda as aproveita.
+        bundled = ("nvidia-cuda-runtime-cu12==12.8.90", "nvidia-cublas-cu12==12.8.4.1",
+                   "nvidia-cudnn-cu12==9.10.2.21")
+        if bundled != cuda_manifest.PACKAGES:
+            self.assertRegex((ROOT / "installer.iss").read_text(encoding="utf-8"),
+                             r'(?m)Name: "\{app\}\\nvidia"\s*$')
+
+    def test_pacote_do_windows_sai_sem_cuda(self) -> None:
+        for name in ("build.ps1", ".github/workflows/build.yml", "baixador_ytdlp.spec"):
+            content = (ROOT / name).read_text(encoding="utf-8")
+            self.assertNotIn("nvidia.cu", content, name)
+            self.assertNotIn("nvidia-cu", content, name)
 
     def test_cuda_embutido_exige_a_variante_do_ctranslate2(self) -> None:
         core = ("cudart64_12.dll", "cublasLt64_12.dll", "cublas64_12.dll")

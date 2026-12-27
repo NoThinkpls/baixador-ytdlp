@@ -8,12 +8,6 @@ av==18.1.1
 huggingface-hub==0.36.2
 certifi==2026.10.19
 send2trash==2.1.0
-# Runtime CUDA incluído no instalador. Desde a 4.5 o CTranslate2 usa cuDNN 9
-# (não aceita cuDNN 8). O wheel do CTranslate2 4.8.2 para Windows já traz o
-# cudnn64_9.dll 9.10.2.21; as sub-bibliotecas (ops, cnn, graph, engines) vêm do
-# pacote NVIDIA abaixo e precisam ser EXATAMENTE da mesma versão.
-# cuBLAS/cudart 12.8 cobrem também as RTX 50 (Blackwell). Sobem sempre juntos:
-# tests/test_cuda_stack.py falha se as versões ficarem incompatíveis.
-nvidia-cuda-runtime-cu12==12.8.90
-nvidia-cublas-cu12==12.8.4.1
-nvidia-cudnn-cu12==9.10.2.21
+# As DLLs CUDA não entram aqui: o app as baixa só em quem tem placa NVIDIA. As versões ficam
+# em scripts/update_cuda_manifest.py e precisam casar com o ctranslate2 acima
+# (tests/test_cuda_stack.py confere).

@@ -43,6 +43,9 @@ faster-whisper 1.2.1, huggingface-hub 0.36.2, CTranslate2 4.8.2, cuDNN 9.10.2):
 - [x] Exclusão de `cudnn_adv64_9.dll` (282 MB, não usado pelo Whisper): sem ela o Whisper com CUDA
       (`small`) e o autoteste com GPU continuam passando. Retirada do pacote na 1.18.2: no código do
       CTranslate2 4.8.2 só há chamadas de convolução (`conv1d_cudnn_gpu.cu`).
+- [ ] 1.19.0: numa máquina com NVIDIA sem as DLLs (instalação nova ou versão portátil), a primeira
+      legenda baixa a aceleração e o log mostra "Modelo pronto: CUDA". O autoteste do CI baixa e
+      carrega as DLLs no Windows, mas sem placa.
 - [ ] Conferir o `large-v3` e o modo em lote com CUDA sem a `cudnn_adv64_9.dll`.
 - [ ] Abrir o pacote Nuitka em máquina limpa sem Python nem VC++ instalado (o
       `scripts/refresh_vc_runtime.ps1` embute o runtime C++ mais novo).

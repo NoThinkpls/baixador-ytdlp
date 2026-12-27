@@ -3,6 +3,19 @@
 Todas as mudanças relevantes deste projeto serão registradas aqui, seguindo o
 formato Keep a Changelog.
 
+## [1.19.0] - 2026-12-27
+
+### Alterado
+
+- Instalador do Windows muito menor: as bibliotecas CUDA (1,5 GB instaladas) saem do pacote. Quem
+  tem placa NVIDIA baixa cerca de 1 GB na primeira legenda, uma vez só, dos pacotes oficiais da
+  NVIDIA e com SHA-256 conferido. Quem não tem placa NVIDIA não baixa nada.
+- O download mostra o andamento, pode ser pausado ou cancelado e continua de onde parou. Sem rede,
+  sem espaço ou com a opção desligada em **Legendar → Baixar a aceleração para placa NVIDIA**, a
+  legenda sai pela CPU.
+- Ao atualizar, quem tem NVIDIA continua usando as bibliotecas já instaladas, sem baixar de novo;
+  nas demais máquinas elas são apagadas e o espaço volta.
+
 ## [1.18.2] - 2026-12-27
 
 ### Adicionado

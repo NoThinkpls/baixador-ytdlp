@@ -15,6 +15,43 @@ from .transcription import (
     Transcriber, TranscriptionCancelled, TranscriptionOptions, friendly_transcription_error,
 )
 
+
+def _prepare_cuda(opts: TranscriptionOptions, status, progress, check) -> str:
+    """Deixa o CUDA pronto e devolve o motivo quando a transcrição precisa seguir na CPU.
+
+    Baixa as DLLs se houver placa NVIDIA e elas faltarem. Só o cancelamento sai como exceção:
+    sem rede, sem espaço ou com hash errado, a legenda sai pela CPU.
+    """
+    from . import cuda_runtime, runtime
+
+    if not runtime.IS_WINDOWS:
+        return ""
+    if not cuda_runtime.nvidia_gpu_ready():
+        return ""      # sem GPU utilizável: o CTranslate2 escolhe a CPU sozinho
+    try:
+        cuda_runtime.discard_changed_files()
+        if not runtime.embedded_cuda_available():
+            if not opts.download_cuda:
+                return "o download da aceleração NVIDIA está desligado nas opções de legenda"
+            cuda_runtime.install(status, progress, check)
+    except TranscriptionCancelled:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a CPU continua servindo
+        report_exception("download das DLLs CUDA", exc)
+        return f"não deu para baixar a aceleração NVIDIA: {exc}"
+    return runtime.prepare_embedded_cuda() or ""
+
+
+def _interrupt_check(cancel_event, pause_event):
+    """Mesma pausa e cancelamento do ``Transcriber``, para antes de ele existir."""
+    def check() -> None:
+        while pause_event.is_set() and not cancel_event.wait(0.1):
+            pass
+        if cancel_event.is_set():
+            raise TranscriptionCancelled("Transcrição cancelada")
+    return check
+
+
 def transcription_process_main(opts: TranscriptionOptions, toolchain: Toolchain, events,
                                cancel_event, pause_event) -> None:
     """Executa o motor nativo fora do processo da interface.
@@ -24,11 +61,6 @@ def transcription_process_main(opts: TranscriptionOptions, toolchain: Toolchain,
     apenas este processo auxiliar; o processo Qt detecta o exit code.
     """
     install_diagnostics("transcription-worker")
-    # O processo spawnado no Windows começa com um sys.path novo. Reativa o
-    # runtime validado pelo setup antes de importar CTranslate2/faster-whisper.
-    from .runtime import prepare_embedded_cuda
-    cuda_problem = prepare_embedded_cuda()
-
     def send(kind: str, value=None) -> None:
         try:
             events.put((kind, value))
@@ -38,13 +70,17 @@ def transcription_process_main(opts: TranscriptionOptions, toolchain: Toolchain,
     try:
         log_event("Transcrição auxiliar iniciada: entrada=%s saída=%s modelo=%s",
                   opts.media_path, opts.output_path, opts.model_size)
+        # As DLLs precisam estar carregadas antes de importar CTranslate2/faster-whisper.
+        cuda_problem = _prepare_cuda(
+            opts, lambda message: send("status", message),
+            lambda percent: send("progress", percent), _interrupt_check(cancel_event, pause_event))
         transcriber = Transcriber(
             toolchain, lambda message: send("status", message),
             lambda percent: send("progress", percent), opts.aggressive_filter,
             cancel_event=cancel_event, pause_event=pause_event, force_cpu=bool(cuda_problem),
         )
         if cuda_problem:
-            send("status", f"CUDA interno indisponível ({cuda_problem}). Usando CPU int8…")
+            send("status", f"GPU NVIDIA indisponível ({cuda_problem}). Usando CPU int8…")
         transcriber.run(opts)
     except TranscriptionCancelled:
         log_event("Transcrição auxiliar cancelada pelo usuário")
@@ -68,9 +104,7 @@ def transcription_server_main(toolchain: Toolchain, commands, events) -> None:
     mudarem.
     """
     install_diagnostics("transcription-server")
-    from .runtime import prepare_embedded_cuda
-
-    cuda_problem = prepare_embedded_cuda()
+    cuda_problem = ""
     jobs: queue.Queue = queue.Queue()
     cancel_event = threading.Event()
     pause_event = threading.Event()
@@ -148,6 +182,17 @@ def transcription_server_main(toolchain: Toolchain, commands, events) -> None:
                     pause_event.set()
             current_job = int(job_id)
             try:
+                if transcriber is None or (cuda_problem and opts.download_cuda):
+                    # Um problema anterior (sem rede, opção desligada) é tentado de novo a cada item.
+                    previous_problem, cuda_problem = cuda_problem, _prepare_cuda(
+                        opts,
+                        lambda message, jid=current_job: send(jid, "status", message),
+                        lambda percent, jid=current_job: send(jid, "progress", percent),
+                        _interrupt_check(cancel_event, pause_event),
+                    )
+                    if transcriber is not None and previous_problem and not cuda_problem:
+                        transcriber.close()
+                        transcriber = None
                 if transcriber is None:
                     transcriber = Transcriber(
                         toolchain,
@@ -160,7 +205,7 @@ def transcription_server_main(toolchain: Toolchain, commands, events) -> None:
                     )
                     if cuda_problem:
                         send(current_job, "status",
-                             f"CUDA interno indisponível ({cuda_problem}). Usando CPU int8…")
+                             f"GPU NVIDIA indisponível ({cuda_problem}). Usando CPU int8…")
                 else:
                     # Os filtros são escolhas de cada item, não uma propriedade
                     # permanente do modelo em memória.

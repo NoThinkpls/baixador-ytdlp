@@ -959,7 +959,8 @@ class SettingsPage(QWidget):
 
             if not runtime.embedded_cuda_available():
                 transcription_runtime = re.sub(r"\(CUDA\)", "(CPU)", transcription_runtime)
-                transcription_runtime += " · CUDA indisponível: DLLs ausentes ou incompatíveis"
+            if runtime.cuda_download_pending():
+                transcription_runtime += " · aceleração NVIDIA ainda não baixada"
             text += f"\n{transcription_runtime}"
         self.versions.setText(text)
 

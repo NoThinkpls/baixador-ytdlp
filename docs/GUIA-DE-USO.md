@@ -22,7 +22,7 @@ O aplicativo instala o Deno automaticamente quando necessário para o desafio Ja
 
 Arraste um vídeo ou áudio para a área de transcrição, escolha idioma, tarefa e modelo, e exporte SRT, WebVTT, ASS, ASS karaoke, TXT ou JSON. É possível traduzir a fala para inglês, informar nomes e termos técnicos como contexto e ajustar largura e duração dos blocos. O Large v3 Turbo prioriza velocidade e precisão, mas não oferece tradução.
 
-Em **Gerenciar modelos**, baixe os pesos antes do uso, acompanhe o progresso, confira o espaço ocupado ou remova um modelo. Em máquinas NVIDIA compatíveis, a transcrição pode usar CUDA; nas demais, usa CPU automaticamente. No Apple Silicon, usa MLX.
+Em **Gerenciar modelos**, baixe os pesos antes do uso, acompanhe o progresso, confira o espaço ocupado ou remova um modelo. Em máquinas Windows com NVIDIA compatível, a transcrição usa CUDA, e a primeira legenda baixa cerca de 1 GB de bibliotecas da NVIDIA (dá para desligar em **Baixar a aceleração para placa NVIDIA**); nas demais, usa CPU automaticamente. No Apple Silicon, usa MLX.
 
 O processo protegido do Whisper permanece aberto entre itens consecutivos da fila e reaproveita o modelo que já está na memória. O carregamento só acontece de novo ao trocar o modelo ou o perfil de economia de memória da GPU.
 

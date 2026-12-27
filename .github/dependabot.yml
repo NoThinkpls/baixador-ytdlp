@@ -8,7 +8,7 @@ updates:
       interval: weekly
     ignore:
       # O wheel do CTranslate2 traz o cudnn64_9.dll de uma versão exata; o
-      # pacote nvidia-cudnn-cu12 precisa ser dessa mesma versão. Nenhuma das
+      # manifesto das DLLs CUDA precisa ser dessa mesma versão. Nenhuma das
       # peças sobe sozinha: a troca é manual e validada com o autoteste da
       # build numa máquina com GPU NVIDIA (ver CONTRIBUTING.md).
       - dependency-name: ctranslate2
@@ -23,12 +23,9 @@ updates:
       - dependency-name: setuptools
       - dependency-name: send2trash
       # (o CTranslate2 usa pkg_resources; torch/huggingface-hub andam com o motor de transcrição)
-      - dependency-name: nvidia-cudnn-cu12
-      - dependency-name: nvidia-cublas-cu12
-      - dependency-name: nvidia-cuda-runtime-cu12
     groups:
       whisper-cuda:
-        patterns: ["ctranslate2", "faster-whisper", "nvidia-*"]
+        patterns: ["ctranslate2", "faster-whisper"]
       qt:
         patterns: ["PySide6*", "shiboken6", "PySideSix-Frameless-Window"]
   - package-ecosystem: github-actions

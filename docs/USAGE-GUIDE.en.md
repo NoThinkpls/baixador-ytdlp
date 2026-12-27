@@ -22,7 +22,7 @@ The app installs Deno automatically when the YouTube JavaScript challenge requir
 
 Drag a video or audio file into the caption page, choose a language, task, and model, and export SRT, WebVTT, ASS, karaoke ASS, TXT, or JSON. Speech can be translated into English. You can provide names or technical terms as context and adjust caption width and duration. Large v3 Turbo prioritizes speed and accuracy but does not support translation.
 
-Use **Manage models** to download weights in advance, monitor progress, review space use, or remove a model. Compatible NVIDIA hardware uses CUDA; other machines use CPU automatically. Apple Silicon uses MLX.
+Use **Manage models** to download weights in advance, monitor progress, review space use, or remove a model. On Windows, compatible NVIDIA hardware uses CUDA, and the first captioning job downloads about 1 GB of NVIDIA libraries (you can turn this off); other machines use CPU automatically. Apple Silicon uses MLX.
 
 The caption worker is persistent: the protected background process stays open between consecutive queue items and reuses the loaded model. Changing the Whisper model or the GPU memory-saving option reloads only the required model.
 

@@ -38,10 +38,15 @@ class SettingsRound3Tests(unittest.TestCase):
         self.assertNotEqual(page._categories[1][2].icon_name,
                             page._categories[7][2].icon_name)
         self.assertIn("ainda não verificado", page.app_update_status.text())
-        with patch("baixador_ytdlp.runtime.embedded_cuda_available", return_value=False):
+        with patch("baixador_ytdlp.runtime.embedded_cuda_available", return_value=False), \
+                patch("baixador_ytdlp.runtime._has_nvidia_driver", return_value=True):
             page.set_versions("2026.09.01", "9.0", "Whisper 1.1 · CTranslate2 4.8 (CUDA)")
         self.assertIn("(CPU)", page.versions.text())
-        self.assertIn("CUDA indisponível", page.versions.text())
+        self.assertIn("aceleração NVIDIA ainda não baixada", page.versions.text())
+        with patch("baixador_ytdlp.runtime.embedded_cuda_available", return_value=False), \
+                patch("baixador_ytdlp.runtime._has_nvidia_driver", return_value=False):
+            page.set_versions("2026.09.01", "9.0", "Whisper 1.1 · CTranslate2 4.8 (CPU)")
+        self.assertNotIn("NVIDIA", page.versions.text())
         page._save_timer.stop()
         page.deleteLater()
 
