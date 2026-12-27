@@ -34,12 +34,15 @@ At first launch, yt-dlp, FFmpeg, and Deno are obtained from official sources und
 
 Downloads mainly depend on network speed. Captioning uses CUDA with compatible NVIDIA hardware and CPU/int8 as a fallback. On Apple Silicon, it uses **MLX Whisper** on the integrated GPU; if MLX cannot start, it falls back to CPU/NEON and uses only the performance cores reported by macOS. Video conversion can use NVENC or AMD AMF on Windows and VideoToolbox on macOS when the installed FFmpeg supports them.
 
+On Windows, the CUDA libraries are not part of the installer. With an NVIDIA GPU and a CUDA 12 driver, the first captioning job downloads about 1 GB (1.5 GB on disk) from NVIDIA's official PyPI packages; it happens only once, and app updates do not repeat it. If the download fails or is turned off in the captioning options, captioning uses the CPU. Users upgrading from 1.18.2 or earlier keep using the libraries already installed.
+
 The first use of each Whisper model downloads its weights to local app data. The model manager can download them in advance, show progress, and remove them later. Audio and video are never sent to a remote transcription service. A persistent, isolated caption process retains the loaded model for following queue items when compatible.
 
 ## Security measures
 
 - HTTPS downloads always validate certificates; there is no insecure TLS fallback.
 - yt-dlp, FFmpeg, and Deno are installed only after a valid publisher SHA-256 is available. The verified hash is stored and checked again before future runs.
+- CUDA DLLs are checked against a SHA-256 pinned in the app's code; a mismatch is discarded.
 - On all three platforms yt-dlp is the official folder build (`yt-dlp_win.zip`, `yt-dlp_macos.zip`, `yt-dlp_linux.zip`): it starts without unpacking itself on every call and ships curl_cffi, mutagen and secretstorage. Every file has its SHA-256 stored; size and date are checked on each launch and the full hash every 24 h.
 - Whisper and MLX weights use immutable revisions, never a mutable branch.
 - The app installer is validated with SHA-256. `SHA256SUMS.txt` is signed with Ed25519, and the updater accepts a hash only when that signature matches the public key built into the app. Packages also carry GitHub Actions provenance attestations.

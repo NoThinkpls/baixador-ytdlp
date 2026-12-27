@@ -17,15 +17,6 @@ class NuitkaBuildTests(unittest.TestCase):
                 roots = runtime._embedded_roots()
         self.assertIn(root, roots)
 
-    def test_configuracao_declara_dlls_cuda_dinamicas(self) -> None:
-        config = (Path(__file__).resolve().parents[1] / "packaging" / "nuitka-package.config.yml").read_text(
-            encoding="utf-8"
-        )
-        for package in ("nvidia.cuda_runtime", "nvidia.cublas", "nvidia.cudnn"):
-            self.assertIn(package, config)
-        for folder in ("nvidia/cuda_runtime/bin", "nvidia/cublas/bin", "nvidia/cudnn/bin"):
-            self.assertIn(folder, config)
-
     def test_build_inclui_metadados_do_runtime_de_transcricao(self) -> None:
         build_script = (Path(__file__).resolve().parents[1] / "build.ps1").read_text(
             encoding="utf-8"

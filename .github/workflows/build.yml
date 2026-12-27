@@ -47,8 +47,8 @@ jobs:
           python -m pip install --upgrade pip
           # Locks com hashes: exatamente os mesmos pacotes em toda build.
           pip install --require-hashes -r requirements/requirements-windows.lock -r requirements/requirements-build-windows.lock
-          # Sem PyTorch: o motor de transcrição é o CTranslate2, com runtime
-          # CUDA (cuBLAS/cuDNN 9) incluído no instalador.
+          # Sem PyTorch: o motor de transcrição é o CTranslate2. As DLLs CUDA
+          # não entram no pacote (ver baixador_ytdlp/cuda_manifest.py).
 
       - name: Executar testes de diagnóstico
         run: |
@@ -111,7 +111,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/baixador-ytdlp-nuitka-cache
-          key: nuitka-${{ runner.os }}-${{ hashFiles('requirements/requirements-windows.lock', 'requirements/requirements-build-windows.lock', 'packaging/nuitka-package.config.yml') }}-v1
+          key: nuitka-${{ runner.os }}-${{ hashFiles('requirements/requirements-windows.lock', 'requirements/requirements-build-windows.lock') }}-v1
           restore-keys: |
             nuitka-${{ runner.os }}-
 
@@ -134,10 +134,6 @@ jobs:
             --file-description='Baixador YT-DLP' `
             --include-data-dir=assets=assets `
             --include-data-files=THIRD_PARTY_NOTICES.md=THIRD_PARTY_NOTICES.md `
-            --user-package-configuration-file=packaging/nuitka-package.config.yml `
-            --include-package=nvidia.cuda_runtime `
-            --include-package=nvidia.cublas `
-            --include-package=nvidia.cudnn `
             --include-package=filelock `
             --nofollow-import-to=pip `
             --nofollow-import-to=onnxruntime.tools `
@@ -155,9 +151,6 @@ jobs:
             --include-distribution-metadata=onnxruntime `
             --include-distribution-metadata=tokenizers `
             --include-distribution-metadata=huggingface_hub `
-            --include-distribution-metadata=nvidia-cuda-runtime-cu12 `
-            --include-distribution-metadata=nvidia-cublas-cu12 `
-            --include-distribution-metadata=nvidia-cudnn-cu12 `
             --output-dir=dist `
             --output-filename=baixador-ytdlp.exe `
             main.py
@@ -170,14 +163,6 @@ jobs:
           }
           Move-Item -LiteralPath $nuitkaBundle -Destination $releaseBundle
 
-          # nvidia.cudnn é namespace package: o Nuitka não leva as DLLs sozinho.
-          $cudnnRoot = python -c "import nvidia.cudnn; print(next(iter(nvidia.cudnn.__path__)))"
-          if ($LASTEXITCODE -ne 0 -or -not $cudnnRoot) { throw "cuDNN não encontrado" }
-          $cudnnDest = Join-Path $releaseBundle 'nvidia\cudnn\bin'
-          New-Item -ItemType Directory -Path $cudnnDest -Force | Out-Null
-          Get-ChildItem -LiteralPath (Join-Path $cudnnRoot 'bin') -Filter 'cudnn*.dll' -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $cudnnDest -Force }
-          # Só tem atenção e RNN do cuDNN; o CTranslate2 usa apenas convolução. São 282 MB.
-          Get-ChildItem -LiteralPath $releaseBundle -Filter 'cudnn_adv64_*.dll' -File -Recurse | Remove-Item -Force
           # msvcp140.dll antigo no pacote derruba o import do onnxruntime (segfault).
           & scripts\refresh_vc_runtime.ps1 -Bundle $releaseBundle
 
@@ -185,16 +170,8 @@ jobs:
         run: |
           $exe = 'dist\baixador-ytdlp\baixador-ytdlp.exe'
           if (-not (Test-Path $exe)) { throw "Nuitka não gerou $exe" }
-          $requiredCudaDlls = @(
-            'cudart64_12.dll', 'cublas64_12.dll', 'cublasLt64_12.dll',
-            'cudnn64_9.dll', 'cudnn_graph64_9.dll', 'cudnn_ops64_9.dll', 'cudnn_cnn64_9.dll',
-            'cudnn_engines_precompiled64_9.dll', 'cudnn_heuristic64_9.dll'
-          )
-          $missingCudaDlls = foreach ($dll in $requiredCudaDlls) {
-            if (-not (Get-ChildItem -Path 'dist\baixador-ytdlp' -Filter $dll -File -Recurse)) { $dll }
-          }
-          if (Get-ChildItem -Path 'dist\baixador-ytdlp' -Filter 'cudnn_adv64_*.dll' -File -Recurse) { throw 'cudnn_adv64 voltou ao pacote' }
-          if ($missingCudaDlls) { throw "DLLs CUDA ausentes: $($missingCudaDlls -join ', ')" }
+          # As DLLs CUDA (1,5 GB) são baixadas pelo app só em quem tem placa NVIDIA.
+          if (Get-ChildItem -Path 'dist\baixador-ytdlp' -Filter 'cublas*.dll' -File -Recurse) { throw 'As DLLs CUDA voltaram ao pacote' }
           $fasterWhisperAssets = python -c "from pathlib import Path; from faster_whisper.utils import get_assets_path; root=Path(get_assets_path()); print('\n'.join(str(path.relative_to(root)) for path in root.rglob('*') if path.is_file() and path.suffix not in {'.py', '.pyc'} and '__pycache__' not in path.parts))"
           if ($LASTEXITCODE -ne 0) { throw "Não foi possível listar os assets do faster-whisper" }
           $bundleAssets = Join-Path (Split-Path -Parent $exe) 'faster_whisper\assets'
@@ -206,12 +183,17 @@ jobs:
           }
           $selfTestReport = Join-Path $env:TEMP 'baixador-self-test.json'
           $env:BAIXADOR_YTDLP_SELF_TEST_REPORT = $selfTestReport
+          # Baixa de verdade as DLLs CUDA e carrega cuBLAS e cuDNN, como na primeira
+          # legenda de quem tem NVIDIA. Carregar não exige placa de vídeo.
+          $env:BAIXADOR_YTDLP_VALIDATE_CUDA_DOWNLOAD = '1'
+          $env:BAIXADOR_YTDLP_DATA_DIR = Join-Path $env:RUNNER_TEMP 'perfil-autoteste'
           # Aplicações Windows sem console retornam imediatamente ao PowerShell
           # quando chamadas com ``&``. Esperamos pelo processo real antes de
           # verificar o relatório do autoteste.
           $selfTestProcess = Start-Process -FilePath $exe -PassThru -Wait
           $selfTestExitCode = $selfTestProcess.ExitCode
           Remove-Item Env:\BAIXADOR_YTDLP_SELF_TEST_REPORT -ErrorAction SilentlyContinue
+          if (Test-Path -LiteralPath $selfTestReport -PathType Leaf) { Get-Content -LiteralPath $selfTestReport -Raw }
           if ($selfTestExitCode -ne 0 -or -not (Test-Path -LiteralPath $selfTestReport -PathType Leaf)) {
             $details = if (Test-Path -LiteralPath $selfTestReport -PathType Leaf) {
               Get-Content -LiteralPath $selfTestReport -Raw

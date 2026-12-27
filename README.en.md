@@ -98,7 +98,7 @@ The full list is in the [official yt-dlp supported sites documentation](https://
 - More natural punctuation: periods Whisper puts mid-speech become commas; periods stay where the speech actually ends.
 - SRT, VTT, ASS, karaoke ASS, TXT and JSON output, for several files and folders at once.
 - **Download and caption** flow: when a download finishes, the file joins the Whisper queue and can get the subtitles as a track, without re-encoding.
-- CUDA on NVIDIA GPUs, **MLX** on Apple Silicon, optimised CPU elsewhere.
+- CUDA on NVIDIA GPUs (on Windows, the first captioning job downloads about 1 GB of NVIDIA libraries, only once), **MLX** on Apple Silicon, optimised CPU elsewhere.
 
 <div align="center">
 <img src="docs/images/legendar-dark.png" alt="Captions page" width="720">

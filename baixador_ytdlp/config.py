@@ -13,7 +13,7 @@ from .plataforma import is_macos, is_windows, pasta_dados_usuario, pasta_do_exec
 
 APP_NAME = "baixador-ytdlp"
 APP_ID = "BaixadorYtdlp"
-APP_VERSION = "1.18.2"
+APP_VERSION = "1.18.3"
 IS_WINDOWS = is_windows()
 
 
@@ -283,6 +283,7 @@ class Settings:
     ytdlp_channel: str = "stable"    # stable | nightly
     transcription_batched: bool = False   # BatchedInferencePipeline na GPU
     transcription_low_vram: bool = False  # int8_float16 em placas com pouca VRAM
+    transcription_download_cuda: bool = True  # DLLs CUDA (cerca de 1 GB) só com placa NVIDIA
 
     @staticmethod
     def _coerce(value, default):

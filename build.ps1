@@ -83,10 +83,10 @@ function Invoke-Python {
 Write-Host '> Instalando dependências' -ForegroundColor Cyan
 Invoke-Python @('-m', 'pip', 'install', '--upgrade', 'pip')
 # Locks com hashes (gerados por scripts/update_locks.sh): a build local recebe
-# exatamente os mesmos pacotes do CI, inclusive CTranslate2 e cuDNN 9 casados.
+# exatamente os mesmos pacotes do CI, inclusive o CTranslate2.
 Invoke-Python @('-m', 'pip', 'install', '--require-hashes', '-r', 'requirements/requirements-windows.lock', '-r', 'requirements/requirements-build-windows.lock')
-# Sem PyTorch: o Whisper roda sobre CTranslate2. As DLLs CUDA compatíveis
-# (runtime, cuBLAS e cuDNN 9) entram no instalador e não são baixadas pelo app.
+# Sem PyTorch: o Whisper roda sobre CTranslate2. As DLLs CUDA não entram no
+# pacote: o app baixa as versões de baixador_ytdlp\cuda_manifest.py se houver NVIDIA.
 
 $versionLine = Select-String -Path 'baixador_ytdlp\config.py' -Pattern '^APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
 if (-not $versionLine -or $versionLine.Line -notmatch '"([^"]+)"') {
@@ -122,9 +122,6 @@ if ($Packager -eq 'Nuitka') {
         "--file-version=$appVersion", "--product-version=$appVersion",
         '--file-description=Baixador YT-DLP', '--include-data-dir=assets=assets',
         '--include-data-files=THIRD_PARTY_NOTICES.md=THIRD_PARTY_NOTICES.md',
-        '--user-package-configuration-file=packaging/nuitka-package.config.yml',
-        '--include-package=nvidia.cuda_runtime', '--include-package=nvidia.cublas',
-        '--include-package=nvidia.cudnn',
         # O filelock 4.2 importa SoftFileLock sob demanda (__getattr__), o que a
         # análise do Nuitka não enxerga; o download do modelo Whisper precisa dele.
         '--include-package=filelock',
@@ -152,9 +149,6 @@ if ($Packager -eq 'Nuitka') {
         '--include-distribution-metadata=onnxruntime',
         '--include-distribution-metadata=tokenizers',
         '--include-distribution-metadata=huggingface_hub',
-        '--include-distribution-metadata=nvidia-cuda-runtime-cu12',
-        '--include-distribution-metadata=nvidia-cublas-cu12',
-        '--include-distribution-metadata=nvidia-cudnn-cu12',
         '--output-dir=dist', '--output-filename=baixador-ytdlp.exe', 'main.py'
     )
     $nuitkaBundle = Join-Path $PSScriptRoot 'dist\main.dist'
@@ -167,20 +161,6 @@ if ($Packager -eq 'Nuitka') {
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw "O Nuitka terminou sem gerar $exe"
     }
-    # nvidia.cudnn é um namespace package sem __init__.py. O Nuitka ignora o
-    # include-package e as DLLs carregadas tardiamente não entram na análise.
-    $cudnnRoot = & $python -c "import nvidia.cudnn; print(next(iter(nvidia.cudnn.__path__)))"
-    if ($LASTEXITCODE -ne 0 -or -not $cudnnRoot) {
-        throw 'Não foi possível localizar o cuDNN instalado no ambiente de build.'
-    }
-    $cudnnSource = Join-Path $cudnnRoot 'bin'
-    $cudnnDest = Join-Path $releaseBundle 'nvidia\cudnn\bin'
-    New-Item -ItemType Directory -Path $cudnnDest -Force | Out-Null
-    Get-ChildItem -LiteralPath $cudnnSource -Filter 'cudnn*.dll' -File | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination $cudnnDest -Force
-    }
-    # Só tem atenção e RNN do cuDNN; o CTranslate2 usa apenas convolução. São 282 MB.
-    Get-ChildItem -LiteralPath $releaseBundle -Filter 'cudnn_adv64_*.dll' -File -Recurse | Remove-Item -Force
     # O Nuitka pode trazer um msvcp140.dll antigo, que derruba o import do onnxruntime.
     & (Join-Path $PSScriptRoot 'scripts\refresh_vc_runtime.ps1') -Bundle $releaseBundle -Python $python
 } else {
@@ -191,22 +171,9 @@ if ($Packager -eq 'Nuitka') {
     }
 }
 
-# Falha o build se alguma DLL carregada tardiamente pelo CTranslate2 ficar fora
-# do pacote. Isso evita publicar uma build que só descobre a falta na inferência.
-$requiredCudaDlls = @(
-    'cudart64_12.dll', 'cublas64_12.dll', 'cublasLt64_12.dll',
-    # cuDNN 9 (exigido pelo CTranslate2 >= 4.5): principal + sub-bibliotecas
-    # usadas pela convolução do Whisper.
-    'cudnn64_9.dll', 'cudnn_graph64_9.dll', 'cudnn_ops64_9.dll', 'cudnn_cnn64_9.dll',
-    'cudnn_engines_precompiled64_9.dll', 'cudnn_heuristic64_9.dll'
-)
-$missingCudaDlls = foreach ($dll in $requiredCudaDlls) {
-    if (-not (Get-ChildItem -Path (Split-Path -Parent $exe) -Filter $dll -File -Recurse -ErrorAction SilentlyContinue)) {
-        $dll
-    }
-}
-if ($missingCudaDlls) {
-    throw "A build não incluiu as DLLs CUDA obrigatórias: $($missingCudaDlls -join ', ')"
+# As DLLs CUDA (1,5 GB) são baixadas pelo app só em quem tem placa NVIDIA.
+if (Get-ChildItem -Path (Split-Path -Parent $exe) -Filter 'cublas*.dll' -File -Recurse) {
+    throw 'As DLLs CUDA voltaram ao pacote.'
 }
 $fasterWhisperAssets = & $python -c "from pathlib import Path; from faster_whisper.utils import get_assets_path; root=Path(get_assets_path()); print('\n'.join(str(path.relative_to(root)) for path in root.rglob('*') if path.is_file() and path.suffix not in {'.py', '.pyc'} and '__pycache__' not in path.parts))"
 if ($LASTEXITCODE -ne 0) {

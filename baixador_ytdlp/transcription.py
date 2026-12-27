@@ -134,6 +134,7 @@ class TranscriptionOptions:
     max_duration: float = 4.5
     batched: bool = False     # BatchedInferencePipeline (somente CUDA)
     low_vram: bool = False    # int8_float16 em GPUs com pouca memória
+    download_cuda: bool = True    # baixa as DLLs CUDA se houver NVIDIA e elas faltarem
 
 
 @dataclass(frozen=True)
@@ -279,7 +280,7 @@ class Transcriber:
         self.pause_event = pause_event if pause_event is not None else threading.Event()
         if force_cpu:
             self.backend, self.device, self.compute_type, self.hardware_label = (
-                "faster-whisper", "cpu", "int8", "CPU — CUDA interno indisponível (int8)")
+                "faster-whisper", "cpu", "int8", "CPU — GPU NVIDIA indisponível (int8)")
         else:
             self.backend, self.device, self.compute_type, self.hardware_label = self._detect_hardware()
         # Bibliotecas do motor (ex.: mlx_whisper) chamam "ffmpeg" pelo PATH. O do

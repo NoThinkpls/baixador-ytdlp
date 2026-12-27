@@ -36,12 +36,15 @@ O pacote é compilado no Ubuntu 22.04 e o CI recusa qualquer biblioteca que exij
 
 Downloads dependem sobretudo da rede. Para transcrição, o aplicativo usa CUDA quando uma NVIDIA compatível está disponível e CPU/int8 como fallback. No Apple Silicon, usa **MLX Whisper** na GPU integrada; se esse backend não puder iniciar, cai automaticamente para CPU/NEON, usando somente os núcleos de desempenho que o macOS informa. O CTranslate2 não possui backend Metal/MPS para Whisper, por isso o MLX é o caminho acelerado no Mac. A conversão de vídeo pode usar NVENC ou AMD AMF no Windows e VideoToolbox no macOS quando o FFmpeg disponível oferecer suporte. No Linux, a primeira distribuição prioriza CPU/int8 e o mesmo fallback seguro.
 
+No Windows, as bibliotecas CUDA não vêm no instalador. Se houver placa NVIDIA com driver para CUDA 12, a primeira legenda baixa cerca de 1 GB (1,5 GB em disco) dos pacotes oficiais da NVIDIA no PyPI; é uma vez só, e as atualizações do app não repetem. Se o download falhar ou for desligado em **Legendar → Baixar a aceleração para placa NVIDIA**, a legenda sai pela CPU. Quem atualiza de uma versão até a 1.18.2 continua usando as que já estavam instaladas.
+
 O primeiro uso de cada modelo baixa os pesos para os dados locais do aplicativo; o gerenciador permite antecipar o download, acompanhar o progresso e liberar o espaço depois. Não há envio de áudio ou vídeo a um serviço remoto.
 
 ## Medidas de segurança
 
 - Downloads HTTPS sempre validam o certificado; não existe fallback TLS inseguro.
 - yt-dlp, FFmpeg e Deno só são instalados quando há um SHA-256 válido publicado pelo fornecedor. O hash verificado é guardado e conferido antes das execuções futuras.
+- As DLLs CUDA são conferidas com SHA-256 fixado no código do app; a que não confere é descartada.
 - Nas três plataformas o yt-dlp é a distribuição oficial em pasta (`yt-dlp_win.zip`, `yt-dlp_macos.zip`, `yt-dlp_linux.zip`): abre sem se descompactar a cada chamada e traz curl_cffi, mutagen e secretstorage. Cada arquivo da pasta tem o SHA-256 guardado; tamanho e data são conferidos a cada abertura e o hash completo a cada 24 h.
 - Pesos Whisper e MLX são baixados de revisões imutáveis, nunca diretamente de uma branch mutável.
 - O instalador do aplicativo é validado com SHA-256, e o `SHA256SUMS.txt` é assinado com Ed25519: o atualizador só aceita o hash se a assinatura conferir com a chave pública embutida no app. Os artefatos também recebem atestados de proveniência do GitHub Actions. A assinatura Authenticode/Developer ID ainda depende da obtenção dos certificados próprios do projeto.

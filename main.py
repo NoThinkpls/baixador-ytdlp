@@ -152,8 +152,14 @@ def _run_self_test(report_path: Path) -> int:
         # autoteste básico não dependem de driver ou GPU no host de build.
         validate_gpu = os.environ.get("BAIXADOR_YTDLP_VALIDATE_GPU") == "1"
         report["gpu_validation_requested"] = validate_gpu
+        validate_cuda = validate_gpu or os.environ.get(
+            "BAIXADOR_YTDLP_VALIDATE_CUDA_DOWNLOAD") == "1"
+        if validate_cuda and not runtime.embedded_cuda_available():
+            checkpoint("download_cuda")
+            from baixador_ytdlp import cuda_runtime
+            cuda_runtime.install(lambda _message: None, lambda _percent: None, lambda: None)
         checkpoint("prepare_embedded_cuda")
-        cuda_problem = runtime.prepare_embedded_cuda() if validate_gpu else None
+        cuda_problem = runtime.prepare_embedded_cuda() if validate_cuda else None
         report["cudnn_expected_major"] = runtime.required_cudnn_major()
         if cuda_problem:
             report["cuda_problem"] = cuda_problem
@@ -201,10 +207,10 @@ def _run_self_test(report_path: Path) -> int:
             report["cuda_devices"] = 0
             report["cuda_probe_error"] = f"{type(exc).__name__}: {exc}"
 
-        if validate_gpu:
+        if validate_cuda:
             checkpoint("cudnn_smoke")
             version, cudnn_error = runtime.cudnn_smoke_test(
-                create_handle=True)
+                create_handle=validate_gpu)
             report["cudnn_version"] = version
             if cudnn_error:
                 raise RuntimeError(cudnn_error)

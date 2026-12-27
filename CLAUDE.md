@@ -32,6 +32,8 @@ candidata 1.12.0. A validação e a publicação estão em `docs/PENDENCIAS.md`.
   o item H2, em commit próprio).
 - CTranslate2 e pacotes NVIDIA sobem sempre juntos. `nvidia-cudnn-cu12` precisa
   ser a mesma versão do `cudnn64_9.dll` que vem no wheel Windows do CTranslate2.
+  As DLLs CUDA não vão no instalador: o app as baixa em quem tem NVIDIA, pelo manifesto
+  gerado por `scripts/update_cuda_manifest.py`.
   Ao mudar `requirements.txt`, regenere os locks com `scripts/update_locks.sh`
   (precisa de `uv`).
 - Versão: altere `APP_VERSION` em `baixador_ytdlp/config.py` e rode

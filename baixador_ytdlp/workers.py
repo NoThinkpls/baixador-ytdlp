@@ -351,6 +351,7 @@ class ClipWorker(QThread):
             initial_prompt=self.cfg.transcription_initial_prompt,
             batched=bool(self.cfg.transcription_batched),
             low_vram=bool(self.cfg.transcription_low_vram),
+            download_cuda=bool(self.cfg.transcription_download_cuda),
         )
         outcome: dict[str, str] = {}
         worker = TranscriptionWorker(opts, self.tc)

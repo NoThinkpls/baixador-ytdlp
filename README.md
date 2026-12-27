@@ -100,7 +100,7 @@ A lista completa está na [documentação oficial de sites suportados do yt-dlp]
 - Saídas SRT, VTT, ASS, karaoke, TXT e JSON, para um ou vários arquivos e pastas de uma vez.
 - Pontuação mais natural: o ponto que o Whisper coloca no meio da fala vira vírgula; o ponto fica onde a fala termina.
 - Fluxo **Baixar e legendar**: ao terminar o download, o arquivo entra na fila do Whisper e pode receber a legenda como faixa, sem recodificar.
-- CUDA nas placas NVIDIA; **MLX** na GPU do Apple Silicon; CPU otimizada nas demais.
+- CUDA nas placas NVIDIA (no Windows, a primeira legenda baixa cerca de 1 GB de bibliotecas da NVIDIA, uma vez só); **MLX** na GPU do Apple Silicon; CPU otimizada nas demais.
 - Barra com o avanço real da transcrição, posição no áudio e tempo restante estimado; pausar e cancelar valem no meio do arquivo.
 
 <div align="center">

@@ -5,7 +5,7 @@
 #define AppName "baixador-ytdlp"
 ; A versão pode vir da linha de comando: ISCC /DAppVersion=1.2.3 installer.iss
 #ifndef AppVersion
-#define AppVersion "1.18.2"
+#define AppVersion "1.18.3"
 #endif
 #define AppExe "baixador-ytdlp.exe"
 
@@ -45,6 +45,14 @@ Source: "dist\{#AppName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 ; Remover a cópia anterior evita módulos órfãos ao migrar para o Nuitka.
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
+; Até a 1.18.2 as DLLs CUDA vinham no instalador. Quem tem placa NVIDIA continua usando essa
+; cópia (o app não baixa de novo); nas demais máquinas ela só ocupa 1,5 GB.
+Type: filesandordirs; Name: "{app}\nvidia"; Check: not HasNvidiaDriver
+Type: files; Name: "{app}\nvidia\cudnn\bin\cudnn_adv64_9.dll"
+
+; DLLs CUDA baixadas pelo app: 1,5 GB que não servem para mais nada após a desinstalação.
+[UninstallDelete]
+Type: filesandordirs; Name: "{localappdata}\BaixadorYtdlp\cuda"
 
 ; Protocolo baixador:// — usado pelo bookmarklet "Enviar para o baixador".
 ; Por usuário (HKCU): não exige administrador. O app só ANALISA o link recebido.
@@ -66,3 +74,8 @@ Filename: "{app}\{#AppExe}"; Description: "Abrir o {#AppName}"; Flags: nowait po
 ; Atualização disparada pelo app (/SILENT): reabre sozinho ao terminar.
 Filename: "{app}\{#AppExe}"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
+[Code]
+function HasNvidiaDriver: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{sys}\nvcuda.dll'));
+end;

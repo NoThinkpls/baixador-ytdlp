@@ -1,8 +1,8 @@
-"""Bootstrap do runtime de transcrição incluído no instalador.
+"""Bootstrap do runtime de transcrição.
 
-O Whisper, CTranslate2 e as DLLs CUDA necessárias são empacotados juntos.
-Não há download de dependência de IA na máquina do usuário; o runtime externo
-legado só é usado como último recurso durante desenvolvimento.
+O Whisper e o CTranslate2 vão no instalador. As DLLs CUDA são baixadas só em quem tem placa
+NVIDIA (ver ``cuda_runtime.py``); o runtime externo legado só é usado como último recurso
+durante desenvolvimento.
 """
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ from importlib import metadata as importlib_metadata
 from importlib import util as importlib_util
 
 from .config import IS_WINDOWS, RUNTIME_DIR, ensure_dirs
+from .cuda_manifest import PACKAGES as CUDA_PACKAGES
+from .cuda_runtime import install_root
 from .plataforma import pasta_do_executavel
 
 ProgressCB = Callable[[str, int], None]
@@ -32,17 +34,11 @@ PYPI_INDEX = "https://pypi.org/simple"
 # O faster-whisper roda sobre CTranslate2, sem PyTorch.
 #
 # Estas versões espelham ``requirements.txt`` e ``requirements/requirements-windows.lock``
-# (tests/test_cuda_stack.py garante isso). As DLLs CUDA são embarcadas a partir
-# do que está instalado na máquina de build. Desde a 4.5 o CTranslate2 usa
-# cuDNN 9: embutir cuDNN 8 com ele fazia a transcrição cair para CPU sem aviso.
+# (tests/test_cuda_stack.py garante isso). As DLLs CUDA vêm de ``cuda_manifest.py``.
+# Desde a 4.5 o CTranslate2 usa cuDNN 9: com o cuDNN 8 a transcrição caía para CPU sem aviso.
 # O wheel do CTranslate2 4.8.2 traz o cudnn64_9.dll 9.10.2.21; as
 # sub-bibliotecas vêm do pacote NVIDIA e precisam ser da mesma versão.
 PACKAGES = ("faster-whisper==1.2.1", "ctranslate2==4.8.2")
-CUDA_PACKAGES = (
-    "nvidia-cuda-runtime-cu12==12.8.90",
-    "nvidia-cublas-cu12==12.8.4.1",
-    "nvidia-cudnn-cu12==9.10.2.21",
-)
 
 
 def _requirement_name(requirement: str) -> str:
@@ -135,13 +131,15 @@ def _cuda_dll_dirs(root: Path) -> tuple[Path, ...]:
 
 
 def _embedded_roots() -> list[Path]:
-    """Raízes possíveis da distribuição congelada ou do ambiente de desenvolvimento.
+    """Raízes possíveis das DLLs: pasta baixada, distribuição congelada ou desenvolvimento.
 
+    A pasta do executável continua na busca porque quem atualiza de uma versão até a 1.18.2
+    já tem as DLLs ali e não precisa baixá-las.
     PyInstaller fornece ``_MEIPASS``; no Nuitka as bibliotecas ficam ao lado do
     executável. Ao aceitar ambos, o carregador de CUDA continua sendo uma
     responsabilidade do aplicativo, não do empacotador.
     """
-    candidates: list[Path] = []
+    candidates: list[Path] = [install_root()]
     frozen_root = getattr(sys, "_MEIPASS", None)
     if frozen_root:
         candidates.append(Path(frozen_root))
@@ -177,7 +175,7 @@ def _add_dll_dirs(folders: tuple[Path, ...] | list[Path]) -> None:
 
 
 def activate_embedded_cuda() -> None:
-    """Mantém acessíveis as DLLs CUDA empacotadas ou presentes no venv atual."""
+    """Mantém acessíveis as DLLs CUDA baixadas ou presentes na instalação atual."""
     folders: list[Path] = []
     for root in _embedded_roots():
         folders.extend(_cuda_dll_dirs(root))
@@ -187,7 +185,7 @@ def activate_embedded_cuda() -> None:
 def embedded_cuda_available() -> bool:
     """Confere o conjunto CUDA sem carregar DLLs no processo da interface.
 
-    A abertura só precisa saber se a distribuição inclui os arquivos. O
+    A abertura só precisa saber se os arquivos estão na máquina. O
     carregamento propriamente dito fica no processo isolado de transcrição,
     imediatamente antes de criar o CTranslate2; assim as DLLs grandes não
     elevam a memória do aplicativo enquanto ele só baixa vídeos.
@@ -226,12 +224,12 @@ def prepare_embedded_cuda() -> str | None:
             _CUDA_DLL_HANDLES.append(ctypes.WinDLL(str(path)))
             _CUDA_DLL_PATHS.add(key)
         except OSError as exc:
-            return f"não foi possível carregar {name} incluída no aplicativo: {exc}"
+            return f"não foi possível carregar {name}: {exc}"
         return None
 
     missing = [name for name in _CUDA_CORE_DLLS if locate(name) is None]
     if missing:
-        return "DLL(s) CUDA ausente(s) no executável: " + ", ".join(missing)
+        return "DLL(s) CUDA ausente(s): " + ", ".join(missing)
     for name in _CUDA_CORE_DLLS:
         if error := load(locate(name), name):
             return error
@@ -241,9 +239,9 @@ def prepare_embedded_cuda() -> str | None:
     if missing_cudnn:
         other = 8 if major == 9 else 9
         wrong = "" if missing_cudnn_files(folders, other) else (
-            f" A build embutiu cuDNN {other}, que esta versão do CTranslate2 não aceita.")
-        return (f"cuDNN {major} ausente ou incompleto no executável "
-                f"({', '.join(missing_cudnn)}).{wrong} Reinstale a versão mais recente.")
+            f" Há cuDNN {other}, que esta versão do CTranslate2 não aceita.")
+        return (f"cuDNN {major} ausente ou incompleto "
+                f"({', '.join(missing_cudnn)}).{wrong}")
     required, optional = _CUDNN_VARIANTS[major]
     for name in required:
         if error := load(locate(name), name):
@@ -306,6 +304,11 @@ def _has_nvidia_driver() -> bool:
         return True
     except OSError:
         return False
+
+
+def cuda_download_pending() -> bool:
+    """Há driver NVIDIA, mas as DLLs ainda não foram baixadas (só informa a interface)."""
+    return _has_nvidia_driver() and not embedded_cuda_available()
 
 
 def _versions(path: Path | None = None) -> dict[str, str]:
@@ -426,7 +429,7 @@ class RuntimeManager:
     def ensure(self, progress: ProgressCB, check_now: bool = False) -> RuntimeInfo:
         ensure_dirs()
         use_cuda = _has_nvidia_driver()
-        # O instalador contém o motor e as DLLs CUDA; priorizá-lo impede que
+        # O instalador contém o motor; priorizá-lo impede que
         # uma cópia antiga/parcial em %LOCALAPPDATA% substitua o pacote validado.
         deactivate_runtime(self.runtime_dir)
         if self._available_packages():

@@ -8,7 +8,7 @@ from PySide6.QtCore import QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from ..config import Settings
+from ..config import IS_WINDOWS, Settings
 from ..diagnostics import log_event
 from ..media_tools import MediaToolOptions, available_destination, default_destination
 from ..transcription import FORMATS, TranscriptionOptions
@@ -253,6 +253,17 @@ class TranscriptionPage(QWidget):
             "Economizar memória de vídeo",
             "Usa int8_float16 na GPU: cabe o Large v3 em placas de 4–6 GB com perda pequena.",
             self.low_vram, group))
+
+        if IS_WINDOWS:
+            self.download_cuda = Switch(group)
+            self.download_cuda.setChecked(self.cfg.transcription_download_cuda)
+            self.download_cuda.checkedChanged.connect(
+                lambda enabled: self._save("transcription_download_cuda", bool(enabled)))
+            group.add_row(SettingRow(
+                "Baixar a aceleração para placa NVIDIA",
+                "Cerca de 1 GB, uma vez só, na primeira legenda. Sem placa NVIDIA nada é baixado; "
+                "desligado, a legenda usa a CPU.",
+                self.download_cuda, group))
 
         self.model.currentIndexChanged.connect(self._sync_task_availability)
         self._sync_task_availability()
@@ -543,6 +554,7 @@ class TranscriptionPage(QWidget):
             max_duration=self.cfg.transcription_max_duration,
             batched=bool(self.cfg.transcription_batched),
             low_vram=bool(self.cfg.transcription_low_vram),
+            download_cuda=bool(self.cfg.transcription_download_cuda),
         )
 
     def start(self, automatic: bool = False) -> None:

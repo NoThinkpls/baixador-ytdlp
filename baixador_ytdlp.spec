@@ -2,21 +2,14 @@
 """Receita do PyInstaller. Uso: pyinstaller baixador_ytdlp.spec --noconfirm"""
 from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
-# O faster-whisper roda sobre CTranslate2. As bibliotecas CUDA entram no
-# instalador: o usuário precisa apenas do driver NVIDIA, não do toolkit CUDA.
+# O faster-whisper roda sobre CTranslate2. As DLLs CUDA não entram no pacote: o app as
+# baixa só em quem tem placa NVIDIA (baixador_ytdlp/cuda_runtime.py).
 fw_datas, fw_binaries, fw_hidden = collect_all('faster_whisper')
 ct_datas, ct_binaries, ct_hidden = collect_all('ctranslate2')
 av_datas, av_binaries, av_hidden = collect_all('av')
-cudart_datas, cudart_binaries, cudart_hidden = collect_all('nvidia.cuda_runtime')
-cublas_datas, cublas_binaries, cublas_hidden = collect_all('nvidia.cublas')
-cudnn_datas, cudnn_binaries, cudnn_hidden = collect_all('nvidia.cudnn')
-# Só atenção e RNN; o CTranslate2 usa apenas convolução (282 MB a menos).
-cudnn_binaries = [item for item in cudnn_binaries if 'cudnn_adv64_' not in item[0]]
-cudnn_datas = [item for item in cudnn_datas if 'cudnn_adv64_' not in item[0]]
 metadata_datas = [item for name in (
     'faster-whisper', 'ctranslate2', 'av', 'onnxruntime', 'tokenizers',
-    'huggingface-hub', 'nvidia-cuda-runtime-cu12', 'nvidia-cublas-cu12',
-    'nvidia-cudnn-cu12') for item in copy_metadata(name)]
+    'huggingface-hub') for item in copy_metadata(name)]
 
 import os
 
@@ -30,15 +23,12 @@ block_cipher = None
 a = Analysis(
     ['main.py'],
     pathex=[],
-    binaries=(fw_binaries + ct_binaries + av_binaries + cudart_binaries
-              + cublas_binaries + cudnn_binaries),
+    binaries=fw_binaries + ct_binaries + av_binaries,
     datas=([('assets/icon.ico', 'assets'), ('assets/models', 'assets/models'),
             ('THIRD_PARTY_NOTICES.md', '.')]
            + LICENSE_DATAS
-           + fw_datas + ct_datas + av_datas
-           + cudart_datas + cublas_datas + cudnn_datas + metadata_datas),
+           + fw_datas + ct_datas + av_datas + metadata_datas),
     hiddenimports=(['qframelesswindow', 'PySide6.QtSvg'] + fw_hidden + ct_hidden + av_hidden
-                   + cudart_hidden + cublas_hidden + cudnn_hidden
                    # filelock 4.2 importa SoftFileLock sob demanda (__getattr__).
                    + collect_submodules('filelock')),
     hookspath=[],
