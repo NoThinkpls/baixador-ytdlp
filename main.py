@@ -209,6 +209,9 @@ def _run_self_test(report_path: Path) -> int:
             if cudnn_error:
                 raise RuntimeError(cudnn_error)
 
+        checkpoint("import_player_audio")
+        # Sem o QtMultimedia no pacote, a página Editar perderia o player sem nenhum aviso.
+        from PySide6.QtMultimedia import QAudioSink  # noqa: F401
         checkpoint("filelock")
         with tempfile.TemporaryDirectory(prefix="baixador-self-test-") as temporary:
             # O huggingface_hub usa FileLock e SoftFileLock ao baixar o modelo. No filelock 4.2

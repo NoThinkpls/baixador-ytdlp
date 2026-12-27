@@ -188,6 +188,10 @@ class Button(QAbstractButton):
     def setText(self, text: str) -> None:  # noqa: N802 - API Qt
         super().setText(tr(str(text)))
 
+    def set_icon_name(self, name: str) -> None:
+        self._icon_name = name
+        self.update()
+
     # O desenho é manual para que ícone e rótulo fiquem opticamente centrados,
     # o que o par QPushButton+QSS não garante quando há ícone.
     def sizeHint(self) -> QSize:

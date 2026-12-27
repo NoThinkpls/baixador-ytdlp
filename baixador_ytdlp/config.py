@@ -13,7 +13,7 @@ from .plataforma import is_macos, is_windows, pasta_dados_usuario, pasta_do_exec
 
 APP_NAME = "baixador-ytdlp"
 APP_ID = "BaixadorYtdlp"
-APP_VERSION = "1.17.0"
+APP_VERSION = "1.18.0"
 IS_WINDOWS = is_windows()
 
 
@@ -268,6 +268,14 @@ class Settings:
     clips_title_position: int = 0         # 0 = automático
     clips_banner: bool = False            # título fixo no topo (faixa com cartão)
     clips_banner_label: str = ""          # linha pequena acima do título fixo
+    editor_fade_in: float = 1.5           # página Editar (ver ``editor.EditOptions``)
+    editor_fade_out: float = 2.0
+    editor_joint: str = "cut"             # cut | dip
+    editor_leveling: str = "-14"          # LUFS ou "off"
+    editor_compressor: str = "off"        # off | light | medium | strong
+    editor_codec: str = "h264"            # h264 | hevc | av1
+    editor_use_gpu: bool = True
+    editor_quality: str = "high"          # high | balanced | small
     window_geometry: str = ""        # legado (blob do Qt); ignorado desde a 1.8.1
     window_rect: list[int] = field(default_factory=list)  # x, y, largura, altura
     window_maximized: bool = False

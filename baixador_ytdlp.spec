@@ -43,7 +43,7 @@ a = Analysis(
     excludes=[
         'PySide6.QtWebEngineCore', 'PySide6.QtWebEngineWidgets', 'PySide6.Qt3DCore',
         'PySide6.QtQuick3D', 'PySide6.QtCharts', 'PySide6.QtDataVisualization',
-        'PySide6.QtMultimedia', 'PySide6.QtPdf', 'PySide6.QtQuick', 'PySide6.QtQml',
+        'PySide6.QtPdf', 'PySide6.QtQuick', 'PySide6.QtQml',
         'PySide6.QtOpenGL', 'PySide6.QtTest', 'PySide6.QtSql', 'PySide6.QtDesigner',
         'PySide6.QtBluetooth', 'PySide6.QtNetworkAuth', 'PySide6.QtPositioning',
         'torch', 'torchvision', 'torchaudio', 'triton',

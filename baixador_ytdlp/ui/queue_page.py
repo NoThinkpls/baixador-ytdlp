@@ -21,6 +21,8 @@ from .i18n import tr
 from .components import (Button, Chip, EmptyState, Headline, IconButton, ListRow, LogView,
                          Muted, PageHeader, ProgressBar, ScrollColumn, Toast)
 
+VIDEO_SUFFIXES = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".flv", ".wmv"}
+
 
 def reveal(path: Path) -> None:
     """Abre o Explorer com o arquivo selecionado (ou a pasta, nos outros sistemas)."""
@@ -61,6 +63,7 @@ class JobCard(ListRow):
     resume_requested = Signal(int)
     retry_requested = Signal(int)
     transcribe_requested = Signal(str)   # caminho do arquivo
+    edit_requested = Signal(str)         # caminho do vídeo
 
     def __init__(self, job_id: int, opts: DownloadOptions, parent=None):
         super().__init__(parent, padding=(14, 12, 12, 13), spacing=10, horizontal=False)
@@ -101,6 +104,10 @@ class JobCard(ListRow):
         self.transcribe_btn.clicked.connect(self._transcribe)
         self.transcribe_btn.hide()
 
+        self.edit_btn = IconButton("cut", "Editar este vídeo", self.action_group)
+        self.edit_btn.clicked.connect(self._edit)
+        self.edit_btn.hide()
+
         self.detail_btn = IconButton("info", "Ver o erro completo", self.action_group)
         self.detail_btn.clicked.connect(self._show_detail)
         self.detail_btn.hide()
@@ -121,7 +128,7 @@ class JobCard(ListRow):
         self.resume_btn.clicked.connect(lambda: self.resume_requested.emit(self.job_id))
         self.resume_btn.hide()
 
-        for button in (self.transcribe_btn, self.detail_btn, self.retry_btn,
+        for button in (self.transcribe_btn, self.edit_btn, self.detail_btn, self.retry_btn,
                        self.open_btn, self.pause_btn, self.resume_btn, self.cancel_btn):
             actions.addWidget(button)
         top.addWidget(self.action_group, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -181,7 +188,8 @@ class JobCard(ListRow):
         self.cancel_btn.show()
         self.pause_btn.show()
         self.resume_btn.hide()
-        for button in (self.retry_btn, self.detail_btn, self.open_btn, self.transcribe_btn):
+        for button in (self.retry_btn, self.detail_btn, self.open_btn, self.transcribe_btn,
+                       self.edit_btn):
             button.hide()
 
     def mark_starting(self) -> None:
@@ -241,6 +249,8 @@ class JobCard(ListRow):
         if files:
             self.open_btn.show()
             self.transcribe_btn.setVisible(files[0].exists())
+            self.edit_btn.setVisible(files[0].exists()
+                                     and files[0].suffix.lower() in VIDEO_SUFFIXES)
             self.status.setText(f"Concluído — {files[0].name}"
                                 + (f" (+{len(files) - 1})" if len(files) > 1 else ""))
         else:
@@ -270,6 +280,10 @@ class JobCard(ListRow):
     def _transcribe(self) -> None:
         if self.files:
             self.transcribe_requested.emit(str(self.files[0]))
+
+    def _edit(self) -> None:
+        if self.files:
+            self.edit_requested.emit(str(self.files[0]))
 
     def _show_detail(self) -> None:
         """Mostra a saída do yt-dlp numa janela rolável.
@@ -324,6 +338,7 @@ class QueuePage(QWidget):
 
     job_finished = Signal(object, object)  # DownloadOptions, list[Path]
     transcribe_requested = Signal(str)
+    edit_requested = Signal(str)
     overall_progress = Signal(float)       # -1 = sem download ativo
 
     def __init__(self, cfg: Settings, parent=None):
@@ -427,6 +442,7 @@ class QueuePage(QWidget):
         card.resume_requested.connect(self.resume)
         card.retry_requested.connect(self.retry)
         card.transcribe_requested.connect(self.transcribe_requested)
+        card.edit_requested.connect(self.edit_requested)
         # Ordem de chegada, a mesma do processamento: o próximo a baixar fica em
         # cima. Antes o mais novo entrava no topo e a fila parecia invertida.
         self.cards.insertWidget(self.cards.count() - 1, card)

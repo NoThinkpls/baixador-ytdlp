@@ -115,6 +115,16 @@ The full list is in the [official yt-dlp supported sites documentation](https://
 <img src="docs/images/ferramentas-light.png" alt="Tools page (light theme)" width="720">
 </div>
 
+### Edit video
+
+- Turns a long live stream, class or talk into the video you will publish: mark the **start** and **end**, **remove sections from the middle** (up to 40) and save. The result is one file at the original resolution; the original is never changed.
+- **Timeline** with the video volume (you can see where music ends and speech begins) and the frame at the cursor. Marks can be dragged, set at the cursor or typed as `hh:mm:ss`.
+- **Sound**: level to -14 (YouTube), -16 or -23 LUFS, measuring only what stays in the video, plus a light, medium or strong compressor. Picture and sound **fade in** and **fade out**, and joins as a straight cut or a quick dip to black.
+- **Built-in player**: plays the video with the chosen cuts, fades, volume and compressor already applied, with a before/after volume meter. A switch compares it with the original and **Check cuts** plays each join. The timeline shows thumbnails, the original and adjusted waveforms and the fades.
+- H.264, H.265 or AV1 in MP4, MKV or MOV (no AV1 in MOV), through NVENC, AMF, Quick Sync, VAAPI or VideoToolbox when available, falling back to the CPU.
+- A downloaded video opens here from the scissors button in Queue and History, and the result can go to captions in one click.
+- Limits: local files only (download the link first); the player picture is reduced (640×360) and its volume is worked out from a sample, so it can differ slightly from the final file; the video is always re-encoded; only the first audio track is used.
+
 ### Vertical clips
 
 - Pick a local video or paste a YouTube link and enter one or more ranges (start, end and title). Each range becomes a separate **1080x1920** MP4; from a link, only the chosen parts are downloaded.

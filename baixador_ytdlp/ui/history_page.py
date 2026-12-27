@@ -11,7 +11,7 @@ from ..config import Settings
 from ..history import History, HistoryEntry
 from .components import (Button, EmptyState, Headline, IconButton, ListRow, Muted,
                          PageHeader, ScrollColumn)
-from .queue_page import reveal, state_badge
+from .queue_page import VIDEO_SUFFIXES, reveal, state_badge
 
 # Ícone e cor do disco de cada tipo de item.
 BADGES = {"download": ("download", "success"), "transcription": ("captions", "accent"),
@@ -40,6 +40,7 @@ class HistoryCard(ListRow):
     reopen = Signal(str)          # url, para baixar de novo
     transcribe = Signal(str)      # caminho da mídia, para legendar
     new_clips = Signal(str)       # arquivo ou link de origem, para fazer outros cortes
+    edit = Signal(str)            # vídeo, para abrir na página Editar
     forget = Signal(object)       # HistoryEntry
 
     def __init__(self, entry: HistoryEntry, parent=None):
@@ -127,6 +128,11 @@ class HistoryCard(ListRow):
             legendar.clicked.connect(lambda: self.transcribe.emit(str(arquivo)))
             botoes.append(legendar)
 
+            if arquivo and arquivo.suffix.lower() in VIDEO_SUFFIXES:
+                editar = IconButton("cut", "Editar este vídeo", self)
+                editar.clicked.connect(lambda: self.edit.emit(str(arquivo)))
+                botoes.append(editar)
+
             de_novo = IconButton("refresh", "Baixar de novo" if entry.url
                                  else "Sem link guardado", self)
             de_novo.setEnabled(bool(entry.url))
@@ -153,6 +159,7 @@ class HistoryPage(QWidget):
     reopen_requested = Signal(str)
     transcribe_requested = Signal(str)
     clips_requested = Signal(str)
+    edit_requested = Signal(str)
 
     def __init__(self, cfg: Settings, history: History, parent=None):
         super().__init__(parent)
@@ -212,6 +219,7 @@ class HistoryPage(QWidget):
             card.reopen.connect(self.reopen_requested)
             card.transcribe.connect(self.transcribe_requested)
             card.new_clips.connect(self.clips_requested)
+            card.edit.connect(self.edit_requested)
             card.forget.connect(self._forget)
             self.cards.insertWidget(self.cards.count() - 1, card)
 

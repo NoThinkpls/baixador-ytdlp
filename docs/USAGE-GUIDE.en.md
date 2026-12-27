@@ -44,6 +44,10 @@ After analyzing a playlist, use **Choose items** to select only the videos you w
 
 The **Tools** page works locally with FFmpeg: trim, extract MP3, remux without recompression, compress, fit a file below a size limit for Discord/WhatsApp/email, create vertical video with a blurred background, and embed captions. Progress is shown in the app and, where supported, on the taskbar. No media is uploaded for these operations.
 
+## Edit video
+
+The **Edit video** page prepares a long live stream, class or talk for publishing. Pick a file (or click the scissors on a downloaded video in **Queue** or **History**), move the cursor on the timeline and click **Start here** and **End here**. To drop a section from the middle, click **Remove from here** at its start and **Remove up to here** at its end. Choose the volume, the compressor and the fades, click **Check cuts** to play each join, and click **Save video**. **Play** (or the space bar) plays the video right there with your choices applied; turn off **Play with the adjustments** to compare with the original.
+
 ## Vertical clips
 
 The **Clips** page turns parts of a video into vertical videos for Shorts, Reels and TikTok. Pick a file or paste a YouTube link (only the ranges are downloaded), enter the start and end of each clip (`mm:ss` or `hh:mm:ss`) with an optional title, pick the framing and the title type on the thumbnail cards in **Clip look**, set up the caption and click **Create clips**. The preview on the left shows the clip as it will come out (over a frame of the video for a local file) and follows the page as you scroll. Each clip is saved as `Title - name - corte01.mp4` (title first, so it is easy to find in the folder; without a title, `name - corte01.mp4`); finished clips are kept even if you cancel or a later clip fails.
