@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from . import effects, reframe, sfx
+from . import editor, effects, reframe, sfx
 from .clips import (WIDTH, ClipError, ClipOptions, ClipRange, Loudness, Tracking,
                     audio_command, build_ass, build_srt, clamp_range, clip_destination, is_url,
                     keep_intervals, output_length, remap_time, remap_words, render_command,
@@ -27,8 +27,9 @@ from .downloader import (DownloadError, DownloadOptions, Progress, Transcoder, i
 from .gpu import GpuInfo, detect, forget_negative_cache
 from .documents import convert_document, image_to_pdf
 from .media_tools import (MediaToolError, MediaToolOptions, build_command, compress_gpu_encoder,
-                          is_document_job, media_duration, operation_duration, preferred_video_encoder,
-                          progress_seconds, resolve_options, source_kind, uses_gpu)
+                          gpu_encoder_for, is_document_job, media_duration, operation_duration,
+                          preferred_video_encoder, progress_seconds, resolve_options, source_kind,
+                          stream_types, uses_gpu)
 from .parallel_section import create_runner
 from .processes import (CREATE_NO_WINDOW, attach_pid_to_kill_job, popen_isolated, release_job,
                         terminate_process_tree)
@@ -583,6 +584,211 @@ class ClipWorker(QThread):
             self.failed.emit(message)
         else:
             self.finished_ok.emit(outputs)
+        finally:
+            self._process = None
+
+
+class EditWorker(QThread):
+    """Edita um vídeo longo: mede o som, monta os pedaços num só FFmpeg e tenta a GPU antes da CPU.
+
+    ``preview`` usa o mesmo grafo num arquivo pequeno: "joints" mostra o começo, as emendas e o
+    fim; "watch" mostra alguns segundos do original a partir de ``options.start``.
+    """
+
+    progress = Signal(str)
+    progress_value = Signal(int)
+    finished_ok = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, options: editor.EditOptions, tc: Toolchain, preview: str = "",
+                 parent=None):
+        super().__init__(parent)
+        self.options, self.tc, self.preview = options, tc, preview
+        self._cancelled = threading.Event()
+        self._process: subprocess.Popen | None = None
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+        process = self._process
+        if process and process.poll() is None:
+            terminate_process_tree(process)
+
+    def _ffmpeg(self, command: list[str], duration: float, span: tuple[float, float],
+                label: str) -> tuple[int, list[str]]:
+        """Roda o FFmpeg movendo a barra dentro de ``span``; devolve o código e o fim da saída."""
+        if self._cancelled.is_set():
+            raise MediaToolError("Operação cancelada.")
+        self.progress.emit(label)
+        process = self._process = popen_isolated(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace")
+        if self._cancelled.is_set():
+            terminate_process_tree(process)
+        tail: list[str] = []
+        assert process.stdout is not None
+        for raw_line in process.stdout:
+            line = raw_line.strip()
+            elapsed = progress_seconds(line)
+            if elapsed is not None and duration:
+                low, high = span
+                share = max(0.0, min(1.0, elapsed / duration))
+                self.progress_value.emit(max(0, min(99, round(low + (high - low) * share))))
+            elif line:
+                tail.append(line)
+                del tail[:-80]
+            if self._cancelled.is_set() and process.poll() is None:
+                terminate_process_tree(process)
+        code = process.wait()
+        process.stdout.close()
+        self._process = None
+        if self._cancelled.is_set():
+            raise MediaToolError("Operação cancelada.")
+        return code, tail
+
+    def _measure(self, pieces, plan, span: tuple[float, float], label: str) -> float | None:
+        code, tail = self._ffmpeg(
+            editor.loudness_command(self.tc.ffmpeg, self.options.source, pieces, plan,
+                                    self.options.joint),
+            editor.total_length(pieces), span, label)
+        if code != 0:
+            raise MediaToolError(self._message(tail))
+        return editor.parse_loudness(tail)
+
+    @staticmethod
+    def _message(tail: list[str]) -> str:
+        return next((line for line in reversed(tail) if "=" not in line),
+                    "O FFmpeg encerrou com erro.")
+
+    def _audio_plan(self, pieces) -> tuple[editor.AudioPlan, float]:
+        """Mede o som (duas vezes com compressor) e devolve o plano e onde a barra parou."""
+        if self.preview == "watch" or not editor.wants_audio_work(self.options):
+            return editor.AudioPlan(), 0.0
+        label = "Medindo o volume do vídeo…"
+        middle, last = (6.0, 12.0) if self.options.compressor != "off" else (8.0, 8.0)
+        original = self._measure(pieces, editor.AudioPlan(), (0.0, middle), label)
+        plan = editor.compressor_plan(self.options, original)
+        measured = (self._measure(pieces, plan, (middle, last), "Ajustando o compressor…")
+                    if self.options.compressor != "off" else original)
+        return editor.final_plan(self.options, plan, original, measured), last
+
+    def _encoder(self) -> str:
+        if self.preview or not self.options.use_gpu:
+            return ""
+        try:
+            encoders = detect(self.tc.ffmpeg, verify=True, query_device=False).section_encoders
+        except Exception:  # noqa: BLE001 - sem GPU o corte continua na CPU
+            return ""
+        return gpu_encoder_for(self.options.video_codec, encoders)
+
+    def _pieces(self) -> list[editor.Piece]:
+        types = stream_types(self.options.source, self.tc)
+        if types is not None and "video" not in types:
+            raise MediaToolError("Este arquivo só tem áudio; escolha um vídeo.")
+        if types is not None and "audio" not in types:
+            raise MediaToolError("Este vídeo não tem som.")
+        pieces = editor.kept_pieces(self.options, media_duration(self.options.source, self.tc))
+        return editor.preview_pieces(pieces) if self.preview == "joints" else pieces
+
+    def run(self) -> None:
+        destination = self.options.destination
+        created = False
+        try:
+            if not self.options.source.is_file():
+                raise MediaToolError("Selecione um arquivo de vídeo existente.")
+            editor.validate(self.options)
+            if destination.exists():
+                raise MediaToolError("O arquivo de saída já existe. Escolha outro nome.")
+            pieces = self._pieces()
+            plan, measured = self._audio_plan(pieces)
+            encoder = self._encoder()
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            created = True
+            for selected in ([encoder, ""] if encoder else [""]):
+                label = ("Preparando a prévia…" if self.preview else
+                         f"Montando o vídeo na {'GPU' if selected else 'CPU'}…")
+                code, tail = self._ffmpeg(
+                    editor.render_command(self.tc.ffmpeg, self.options, pieces, plan,
+                                          video_encoder=selected, preview=bool(self.preview)),
+                    editor.total_length(pieces), (measured, 100.0), label)
+                if code == 0:
+                    break
+                destination.unlink(missing_ok=True)   # -n impediria a nova tentativa
+                if not selected:
+                    raise MediaToolError(self._message(tail))
+                self.progress.emit("GPU indisponível para este vídeo; tentando na CPU…")
+            if not destination.is_file():
+                raise MediaToolError("O FFmpeg terminou sem gerar o arquivo esperado.")
+            self.progress_value.emit(100)
+        except Exception as exc:  # noqa: BLE001
+            if created:
+                # Cancelado ou com erro: não deixa um vídeo pela metade na pasta da pessoa.
+                try:
+                    destination.unlink(missing_ok=True)
+                except OSError as cleanup:
+                    log_event("Sobrou um arquivo incompleto em %s: %s", destination, cleanup)
+            if self._cancelled.is_set():
+                self.failed.emit("Operação cancelada.")
+                return
+            report_exception("edição de vídeo", exc)
+            self.failed.emit(friendly_error(str(exc)))
+        else:
+            self.finished_ok.emit(str(destination))
+        finally:
+            self._process = None
+
+
+class WaveformWorker(QThread):
+    """Lê a duração e o volume ao longo do vídeo para a linha do tempo da página Editar."""
+
+    duration_ready = Signal(float)
+    wave_ready = Signal(object)      # numpy.ndarray com o volume (RMS) a cada WAVE_STEP
+
+    def __init__(self, source: Path, tc: Toolchain, parent=None):
+        super().__init__(parent)
+        self.source, self.tc = source, tc
+        self._cancelled = threading.Event()
+        self._process: subprocess.Popen | None = None
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+        process = self._process
+        if process and process.poll() is None:
+            terminate_process_tree(process)
+
+    def run(self) -> None:
+        try:
+            self.duration_ready.emit(media_duration(self.source, self.tc))
+            if self._cancelled.is_set():
+                return
+            import numpy as np
+
+            process = self._process = popen_isolated(
+                editor.wave_command(self.tc.ffmpeg, self.source), stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+            assert process.stdout is not None
+            step = int(editor.WAVE_RATE * editor.WAVE_STEP)
+            chunk = step * 2 * 240          # um minuto de áudio por leitura
+            levels = []
+            shown = time.monotonic()
+            while not self._cancelled.is_set():
+                data = process.stdout.read(chunk)
+                samples = np.frombuffer(data[:len(data) // 2 * 2], dtype="<i2")
+                samples = samples[:len(samples) // step * step].astype(np.float32)
+                if len(samples):
+                    levels.append(np.sqrt(np.mean(samples.reshape(-1, step) ** 2, axis=1)))
+                if len(data) < chunk:
+                    break
+                if time.monotonic() - shown > 0.7:   # a onda vai aparecendo enquanto lê
+                    self.wave_ready.emit(np.concatenate(levels))
+                    shown = time.monotonic()
+            if self._cancelled.is_set():
+                terminate_process_tree(process)
+            elif levels:
+                self.wave_ready.emit(np.concatenate(levels))
+            process.stdout.close()
+            process.wait()
+        except Exception as exc:  # noqa: BLE001 - sem a onda, a linha do tempo ainda serve
+            report_exception("forma de onda do vídeo", exc)
         finally:
             self._process = None
 

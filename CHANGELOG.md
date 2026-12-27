@@ -3,6 +3,21 @@
 Todas as mudanças relevantes deste projeto serão registradas aqui, seguindo o
 formato Keep a Changelog.
 
+## [1.18.0] - 2026-12-27
+
+### Adicionado
+
+- Página **Editar vídeo**: tira o que sobra de um vídeo longo (live, aula, palestra) sem abrir
+  um editor. Linha do tempo com o volume do vídeo e o quadro no cursor, começo e fim, até 40
+  trechos tirados do meio, fade in e fade out, volume nivelado e compressor. Sai num arquivo
+  só, em H.264, H.265 ou AV1, pela placa de vídeo quando houver (a CPU fica de reserva).
+  - **Assistir daqui** abre 20 segundos no player do sistema e **Conferir cortes** abre uma
+    prévia só com o começo, as emendas e o fim.
+  - O volume é medido só no que fica no vídeo: a música alta que foi cortada não deixa a fala
+    baixa.
+- Botão de tesoura na **Fila** e no **Histórico** para abrir o vídeo baixado direto na edição.
+- Ctrl+7 abre a página nova; os atalhos que já existiam não mudaram.
+
 ## [1.17.0] - 2026-11-22
 
 ### Adicionado

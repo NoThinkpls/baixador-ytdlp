@@ -60,6 +60,19 @@ A página **Ferramentas** trabalha localmente com FFmpeg. As tarefas ficam em gr
 
 O formato ou a extensão do resultado vale pelo nome escolhido em "Onde salvar": trocar `.mp3` por `.flac` muda o codec junto. O percentual aparece na tela e, quando disponível, na barra de tarefas. Nenhum arquivo é enviado pelo aplicativo para executar essas operações.
 
+## Editar vídeo
+
+A página **Editar vídeo** prepara uma live, aula ou palestra longa para publicar:
+
+1. Escolha o arquivo, ou clique na tesoura de um vídeo baixado na **Fila** ou no **Histórico**. A linha do tempo mostra o volume do vídeo inteiro; numa gravação longa ela vai aparecendo aos poucos.
+2. Clique na linha do tempo ou use os botões de tempo para mover o cursor. **Assistir daqui** abre 20 segundos, com som, no seu player. Para ajustar com precisão, aproxime com **+** ou Ctrl + roda do mouse.
+3. Clique em **Começar aqui** e **Terminar aqui**, ou digite os tempos.
+4. Para tirar um trecho do meio, leve o cursor ao início dele e clique em **Tirar a partir daqui**; leve ao fim e clique em **Tirar até aqui**. A lixeira ao lado do trecho desfaz.
+5. Em **Som**, escolha o volume final e, se a voz varia muito, um compressor. Em **Entrada, saída e emendas**, o fade in, o fade out e como ficam as emendas.
+6. **Conferir cortes** abre uma prévia pequena só com o começo, as emendas e o fim. Nela o volume é medido nesses segundos e pode variar um pouco do arquivo final. Se estiver bom, clique em **Salvar vídeo**.
+
+As escolhas de som, fade e codec ficam salvas para o próximo vídeo.
+
 ## Cortes verticais
 
 A página **Cortes** transforma trechos de um vídeo em vídeos verticais prontos para Shorts, Reels e TikTok:
