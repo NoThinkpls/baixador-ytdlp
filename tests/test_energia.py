@@ -3,18 +3,17 @@ from __future__ import annotations
 
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtWidgets import QApplication
-
 from baixador_ytdlp import energia
 from baixador_ytdlp.config import Settings
-from baixador_ytdlp.tools import ToolManager
 from baixador_ytdlp.ui.main_window import MainWindow
+from baixador_ytdlp.ui.queue_page import QueuePage
+from baixador_ytdlp.ui.transcription_page import TranscriptionPage
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -55,37 +54,50 @@ class KeepAwakeTests(unittest.TestCase):
 
 
 class MainWindowKeepAwakeTests(unittest.TestCase):
-    def test_segura_so_com_tarefa_rodando_e_opcao_ligada(self) -> None:
-        QApplication.instance() or QApplication([])
-        with tempfile.TemporaryDirectory() as folder:
-            cfg = Settings(history_enabled=False, resume_queue=False, tray_notifications=False,
-                           auto_update=False)
-            cfg.save = MagicMock()
-            window = MainWindow(cfg, ToolManager(bin_dir=Path(folder)))
-            window.queue.stop_all = MagicMock()
-            window.history.flush = MagicMock()
-            window._keep_awake = MagicMock()
+    """Sem abrir a janela: no macOS a moldura usa a NSView, que não existe no Qt offscreen."""
 
-            def wanted() -> bool:
-                window._sync_keep_awake()
-                return bool(window._keep_awake.set_active.call_args.args[0])
+    def setUp(self) -> None:
+        idle = {"has_active_work": lambda: False}
+        self.queue = SimpleNamespace(jobs={})
+        self.queue._running = lambda: QueuePage._running(self.queue)
+        self.queue.is_running = lambda: QueuePage.is_running(self.queue)
+        self.transcription = SimpleNamespace(worker=None, mux_worker=None, _paused=False)
+        self.transcription._busy = lambda: TranscriptionPage._busy(self.transcription)
+        self.transcription.is_running = lambda: TranscriptionPage.is_running(self.transcription)
+        self.window = SimpleNamespace(
+            cfg=Settings(), _keep_awake=MagicMock(), queue=self.queue,
+            transcription=self.transcription, media_tools=SimpleNamespace(**idle),
+            clips=SimpleNamespace(**idle), editor=SimpleNamespace(**idle))
 
-            self.assertFalse(wanted())
-            window.queue.jobs = {1: MagicMock(active=True, removing=False)}
-            self.assertTrue(wanted())
-            cfg.keep_awake = False
-            self.assertFalse(wanted())
-            cfg.keep_awake = True
-            window.queue.jobs = {}
-            window.transcription.worker = MagicMock()
-            self.assertTrue(wanted())
-            window.transcription._paused = True
-            self.assertFalse(wanted())
-            window.transcription.worker = None
-            window._skip_close_prompt = window._quitting = True
-            window.close()
-            self.assertFalse(window._keep_awake.set_active.call_args.args[0])
-            window.deleteLater()
+    def _wanted(self) -> bool:
+        MainWindow._sync_keep_awake(self.window)
+        return bool(self.window._keep_awake.set_active.call_args.args[0])
+
+    def test_download_rodando_segura_e_pausado_nao(self) -> None:
+        self.assertFalse(self._wanted())
+        self.queue.jobs = {1: SimpleNamespace(active=True, removing=False)}
+        self.assertTrue(self._wanted())
+        self.queue.jobs[1].active = False
+        self.assertFalse(self._wanted())
+
+    def test_transcricao_pausada_nao_segura(self) -> None:
+        self.transcription.worker = SimpleNamespace(is_busy=lambda: True)
+        self.assertTrue(self._wanted())
+        self.transcription._paused = True
+        self.assertFalse(self._wanted())
+
+    def test_ferramentas_cortes_e_edicao_seguram(self) -> None:
+        for page in ("media_tools", "clips", "editor"):
+            with self.subTest(page):
+                getattr(self.window, page).has_active_work = lambda: True
+                self.assertTrue(self._wanted())
+                getattr(self.window, page).has_active_work = lambda: False
+                self.assertFalse(self._wanted())
+
+    def test_opcao_desligada_libera(self) -> None:
+        self.window.editor.has_active_work = lambda: True
+        self.window.cfg.keep_awake = False
+        self.assertFalse(self._wanted())
 
 
 class CudnnPackageTests(unittest.TestCase):
