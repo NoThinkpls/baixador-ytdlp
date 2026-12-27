@@ -41,8 +41,9 @@ faster-whisper 1.2.1, huggingface-hub 0.36.2, CTranslate2 4.8.2, cuDNN 9.10.2):
 - [ ] Atualizar pelo app de uma versão anterior: só a janela de progresso do
       instalador e o app reabrindo sozinho.
 - [x] Exclusão de `cudnn_adv64_9.dll` (282 MB, não usado pelo Whisper): sem ela o Whisper com CUDA
-      (`small`) e o autoteste com GPU continuam passando. Testado só com `small` e sem o modo em
-      lote; o empacotamento não foi alterado.
+      (`small`) e o autoteste com GPU continuam passando. Retirada do pacote na 1.18.2: no código do
+      CTranslate2 4.8.2 só há chamadas de convolução (`conv1d_cudnn_gpu.cu`).
+- [ ] Conferir o `large-v3` e o modo em lote com CUDA sem a `cudnn_adv64_9.dll`.
 - [ ] Abrir o pacote Nuitka em máquina limpa sem Python nem VC++ instalado (o
       `scripts/refresh_vc_runtime.ps1` embute o runtime C++ mais novo).
 - [ ] QSV/AMF e conversão pós-download: sem hardware Intel/AMD disponível (só NVIDIA).

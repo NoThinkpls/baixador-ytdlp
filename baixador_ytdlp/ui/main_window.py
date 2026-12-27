@@ -10,6 +10,7 @@ from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QIcon, QKe
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSizePolicy, QSystemTrayIcon
 
 from ..config import APP_NAME, APP_VERSION, Settings
+from ..energia import KeepAwake
 from ..history import CLIP, DOWNLOAD, TOOL, TRANSCRIPTION, History, HistoryEntry
 from ..taskbar import TaskbarProgress
 from ..tools import ToolManager
@@ -89,6 +90,14 @@ class MainWindow(AppShell):
         self._init_update_banner()
         self._init_shortcuts()
         self._wire()
+
+        # Consultar de tempos em tempos cobre todas as páginas, a pausa e a troca da opção sem
+        # depender de cada tarefa avisar que começou ou terminou.
+        self._keep_awake = KeepAwake()
+        self._keep_awake_timer = QTimer(self)
+        self._keep_awake_timer.setInterval(5000)
+        self._keep_awake_timer.timeout.connect(self._sync_keep_awake)
+        self._keep_awake_timer.start()
 
     # ------------------------------------------------------------------ UI
     def _init_window(self, icon: QIcon | None) -> None:
@@ -568,6 +577,14 @@ class MainWindow(AppShell):
         # respeitado pelo próprio worker.
         if not self.update_banner.isVisible() and self._downloaded_installer is None:
             self._check_app_update()
+
+    def _sync_keep_awake(self) -> None:
+        self._keep_awake.set_active(self.cfg.keep_awake and (
+            self.queue.is_running()
+            or self.transcription.is_running()
+            or self.media_tools.has_active_work()
+            or self.clips.has_active_work()
+            or self.editor.has_active_work()))
 
     def _active_work(self) -> list[str]:
         """Descrição curta do que seria interrompido se o app fechasse agora."""
@@ -1166,6 +1183,8 @@ class MainWindow(AppShell):
                 self._quitting = False
                 event.ignore()
                 return
+        self._keep_awake_timer.stop()
+        self._keep_awake.set_active(False)
         self._taskbar_completion_timer.stop()
         self.taskbar.shutdown(int(self.winId()))
         if self.tray is not None:

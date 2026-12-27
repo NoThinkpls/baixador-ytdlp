@@ -176,6 +176,8 @@ jobs:
           $cudnnDest = Join-Path $releaseBundle 'nvidia\cudnn\bin'
           New-Item -ItemType Directory -Path $cudnnDest -Force | Out-Null
           Get-ChildItem -LiteralPath (Join-Path $cudnnRoot 'bin') -Filter 'cudnn*.dll' -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $cudnnDest -Force }
+          # Só tem atenção e RNN do cuDNN; o CTranslate2 usa apenas convolução. São 282 MB.
+          Get-ChildItem -LiteralPath $releaseBundle -Filter 'cudnn_adv64_*.dll' -File -Recurse | Remove-Item -Force
           # msvcp140.dll antigo no pacote derruba o import do onnxruntime (segfault).
           & scripts\refresh_vc_runtime.ps1 -Bundle $releaseBundle
 
@@ -191,6 +193,7 @@ jobs:
           $missingCudaDlls = foreach ($dll in $requiredCudaDlls) {
             if (-not (Get-ChildItem -Path 'dist\baixador-ytdlp' -Filter $dll -File -Recurse)) { $dll }
           }
+          if (Get-ChildItem -Path 'dist\baixador-ytdlp' -Filter 'cudnn_adv64_*.dll' -File -Recurse) { throw 'cudnn_adv64 voltou ao pacote' }
           if ($missingCudaDlls) { throw "DLLs CUDA ausentes: $($missingCudaDlls -join ', ')" }
           $fasterWhisperAssets = python -c "from pathlib import Path; from faster_whisper.utils import get_assets_path; root=Path(get_assets_path()); print('\n'.join(str(path.relative_to(root)) for path in root.rglob('*') if path.is_file() and path.suffix not in {'.py', '.pyc'} and '__pycache__' not in path.parts))"
           if ($LASTEXITCODE -ne 0) { throw "Não foi possível listar os assets do faster-whisper" }

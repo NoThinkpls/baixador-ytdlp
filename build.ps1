@@ -179,6 +179,8 @@ if ($Packager -eq 'Nuitka') {
     Get-ChildItem -LiteralPath $cudnnSource -Filter 'cudnn*.dll' -File | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $cudnnDest -Force
     }
+    # Só tem atenção e RNN do cuDNN; o CTranslate2 usa apenas convolução. São 282 MB.
+    Get-ChildItem -LiteralPath $releaseBundle -Filter 'cudnn_adv64_*.dll' -File -Recurse | Remove-Item -Force
     # O Nuitka pode trazer um msvcp140.dll antigo, que derruba o import do onnxruntime.
     & (Join-Path $PSScriptRoot 'scripts\refresh_vc_runtime.ps1') -Bundle $releaseBundle -Python $python
 } else {

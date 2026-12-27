@@ -151,6 +151,7 @@ The full list is in the [official yt-dlp supported sites documentation](https://
 
 - Light and dark themes, **Portuguese and English** (Settings → Appearance), compact sidebar and custom icons.
 - Windows taskbar progress, tray notifications and optional background operation.
+- The computer won't fall asleep on its own while a task is running (can be turned off). Closing the lid still suspends it; on Linux this relies on systemd.
 - In-app updates on Windows and Mac, verified by SHA-256 (and Ed25519 signature on signed releases) before installing; on Linux the app announces new versions and opens the download page.
 
 <div align="center">

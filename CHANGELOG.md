@@ -3,6 +3,19 @@
 Todas as mudanças relevantes deste projeto serão registradas aqui, seguindo o
 formato Keep a Changelog.
 
+## [1.18.2] - 2026-12-27
+
+### Adicionado
+
+- O computador não dorme mais sozinho no meio de um download, legenda, corte ou edição. A tela
+  ainda pode apagar, e tarefa pausada não segura a suspensão. Dá para desligar em
+  **Configurações → Não deixar o computador dormir**.
+
+### Alterado
+
+- Instalador do Windows menor: sai a `cudnn_adv64_9.dll` (282 MB instalados), que só tem funções
+  de atenção e RNN do cuDNN. O motor de transcrição usa apenas as de convolução.
+
 ## [1.18.1] - 2026-12-27
 
 ### Adicionado

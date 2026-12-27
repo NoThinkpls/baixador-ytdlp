@@ -24,7 +24,7 @@ nova · **H** manutenção.
 - [x] `build.ps1 -ValidateGpu` passou com Nuitka, incluindo `cudnn_smoke` e o
       processo filho do VAD.
 - [ ] Transcrição real: log com "Modelo pronto: CUDA" e processo no `nvidia-smi`.
-- [ ] Testar remover `cudnn_adv64_9.dll` (282 MB, não usado pelo Whisper) para
+- [x] Testar remover `cudnn_adv64_9.dll` (282 MB, não usado pelo Whisper) para
       reduzir o instalador. Só depois de o item acima passar.
 
 ## Rodada 2 — concluída (também na v1.10.11)

@@ -306,6 +306,10 @@ class SettingsPage(QWidget):
                          "O ícone do app na barra de tarefas do Windows enche conforme o "
                          "download ou a transcrição avança e pisca ao concluir.",
                          "taskbar_progress")
+        self._switch_row("Não deixar o computador dormir",
+                         "Vale só enquanto há download, legenda, corte ou edição em andamento. "
+                         "A tela ainda pode apagar.",
+                         "keep_awake")
         self._switch_row("Notificações na bandeja",
                          "Avisa quando downloads, legendas e ferramentas terminam.",
                          "tray_notifications")
