@@ -192,7 +192,7 @@ h2 { margin: 0 0 8px; font-size: clamp(26px, 3.6vw, 36px); line-height: 1.15; le
 .caption { margin: 12px 0 0; color: var(--text-2); font-size: 15px; }
 
 /* listas por área */
-.cols { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); }
+.cols { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .cols ul { margin: 12px 0 0; padding: 0; list-style: none; }
 .cols li {
   position: relative; padding: 9px 0 9px 22px; color: var(--text-2); font-size: 15px;

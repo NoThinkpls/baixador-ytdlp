@@ -4,10 +4,10 @@
 
 # Baixador YT-DLP
 
-**Baixe, transcreva e edite vídeos e áudios — tudo local, com aceleração por GPU.**
+**Baixe, transcreva, edite e publique: do link ao vídeo pronto, tudo local e com aceleração por GPU.**
 
 Interface moderna para o [yt-dlp](https://github.com/yt-dlp/yt-dlp), com transcrição por Whisper
-e ferramentas de vídeo. Grátis, de código aberto e sem enviar nada para a nuvem.
+um editor com player e ferramentas de vídeo. Grátis, de código aberto e sem enviar nada para a nuvem.
 
 [![Versão](https://img.shields.io/github/v/release/NoThinkpls/baixador-ytdlp?display_name=tag&label=vers%C3%A3o&color=5865F2)](https://github.com/NoThinkpls/baixador-ytdlp/releases/latest)
 [![Último commit](https://img.shields.io/github/last-commit/NoThinkpls/baixador-ytdlp?label=%C3%BAltimo%20commit&color=3BA55D)](https://github.com/NoThinkpls/baixador-ytdlp/commits/main)
@@ -32,6 +32,7 @@ e ferramentas de vídeo. Grátis, de código aberto e sem enviar nada para a nuv
 
 - **Rápido de verdade.** Downloads com fragmentos em paralelo; trechos de vídeos longos do YouTube usam o formato HLS e são baixados em partes paralelas, emendadas sem recodificar: ~25× o tempo real na média medida (30 min de uma live em 1080p em ~75 s).
 - **Tudo no seu computador.** Transcrição, conversão e cortes rodam localmente. Nenhum áudio ou vídeo sai da sua máquina.
+- **Do link ao vídeo pronto.** Baixe uma live, clique em **Editar** no Histórico, tire o que sobra, acerte o som e salve, vendo e ouvindo o resultado antes de exportar.
 - **Usa a sua GPU.** NVIDIA (NVENC e CUDA), AMD (AMF e VAAPI), Intel (Quick Sync) e Apple Silicon (VideoToolbox e MLX), com retorno automático para a CPU se a GPU recusar a mídia.
 - **Seguro por padrão.** yt-dlp, FFmpeg e Deno vêm das fontes oficiais com SHA-256 conferido; a validação de certificado TLS nunca é desligada.
 - **Bonito e leve de usar.** Tema claro e escuro, português e inglês, fila persistente e avisos que não atrapalham.
@@ -120,12 +121,16 @@ A lista completa está na [documentação oficial de sites suportados do yt-dlp]
 
 ### Editar vídeo
 
+<div align="center">
+<img src="docs/images/editar-dark.png" alt="Página Editar vídeo, com player, medidor de volume e linha do tempo" width="860">
+</div>
+
 - Para transformar uma live, aula ou palestra longa no vídeo que vai ser publicado: marque o **começo** e o **fim**, **tire trechos do meio** (até 40) e salve. Tudo sai num arquivo só, na resolução do original, que nunca é alterado.
 - **Linha do tempo** com o volume do vídeo (dá para ver onde a música termina e a fala começa) e o quadro no ponto do cursor. As marcas podem ser arrastadas, postas no cursor ou digitadas em `hh:mm:ss`.
 - **Som**: nivelar em -14 (YouTube), -16 ou -23 LUFS, medindo só o que fica no vídeo, e compressor leve, médio ou forte para aproximar a voz baixa da alta. **Fade in** e **fade out** de imagem e som, e emenda em corte seco ou com uma escurecida rápida.
 - **Player na página**: toca o vídeo já com os cortes, fades, volume e compressor escolhidos, com medidor de volume antes e depois. Uma chave compara com o original e **Conferir cortes** toca cada emenda. A linha do tempo mostra miniaturas, a onda original e a ajustada e os fades.
 - H.264, H.265 ou AV1 em MP4, MKV ou MOV (MOV sem AV1), por NVENC, AMF, Quick Sync, VAAPI ou VideoToolbox quando houver, com a CPU de reserva.
-- O vídeo baixado abre direto na edição pelo botão de tesoura da Fila e do Histórico, e o resultado pode seguir para a legenda com um clique.
+- O vídeo baixado abre direto na edição pelo botão **Editar** da Fila e do Histórico (cortes e resultados das Ferramentas também têm o botão no Histórico), e o resultado pode seguir para a legenda com um clique.
 - Limitações: aceita arquivos do computador (baixe o link antes); a imagem do player é reduzida (640×360) e o volume dele é calculado antes por amostra, então pode variar um pouco do arquivo final; o vídeo é sempre recodificado; só a primeira faixa de áudio é usada.
 
 ### Cortes verticais

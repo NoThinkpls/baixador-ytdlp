@@ -3,6 +3,20 @@
 Todas as mudanças relevantes deste projeto serão registradas aqui, seguindo o
 formato Keep a Changelog.
 
+## [1.18.1] - 2026-12-27
+
+### Adicionado
+
+- Botão **Editar** com nome no **Histórico** e na **Fila**: o vídeo baixado vai direto para a
+  página Editar vídeo. Antes era só uma tesoura, fácil de confundir com Cortes. No Histórico ele
+  vale também para cortes e resultados das Ferramentas, e fica desligado, com o motivo, se o
+  arquivo baixado não estiver mais no lugar.
+
+### Corrigido
+
+- `av` 18.1.1: a 18.1.0 foi retirada pelo autor por corromper a memória ao decodificar áudio com
+  canais fora do padrão.
+
 ## [1.18.0] - 2026-12-27
 
 ### Adicionado

@@ -257,5 +257,35 @@ class FerramentasAvisamOHistoricoTests(unittest.TestCase):
         self.assertEqual(received, [("/v/aula.mp3", "/v/aula.mp4", "Extrair áudio")])
 
 
+class EditarPeloHistoricoTests(unittest.TestCase):
+    def test_video_baixado_tem_o_botao_editar(self) -> None:
+        from PySide6.QtWidgets import QApplication
+        from baixador_ytdlp.history import HistoryEntry
+        from baixador_ytdlp.ui.components import Button
+        from baixador_ytdlp.ui.history_page import HistoryCard
+        QApplication.instance() or QApplication([])
+
+        def botoes(card) -> list:
+            return [b for b in card.findChildren(Button) if b.text() in {"Editar", "Edit"}]
+
+        with tempfile.TemporaryDirectory() as folder:
+            video, audio = Path(folder) / "live.mp4", Path(folder) / "live.mp3"
+            video.write_bytes(b"x")
+            audio.write_bytes(b"x")
+            for kind in ("download", "clip", "tool"):
+                with self.subTest(kind):
+                    card = HistoryCard(HistoryEntry(title="Live", path=str(video), kind=kind))
+                    pedidos: list[str] = []
+                    card.edit.connect(pedidos.append)
+                    (botao,) = botoes(card)
+                    botao.click()
+                    self.assertEqual(pedidos, [str(video)])
+            self.assertEqual(botoes(HistoryCard(HistoryEntry(
+                title="Som", path=str(audio), kind="download", audio_only=True))), [])
+            video.unlink()
+            (botao,) = botoes(HistoryCard(HistoryEntry(title="Live", path=str(video))))
+            self.assertFalse(botao.isEnabled())       # apagado: o botão explica em vez de sumir
+
+
 if __name__ == "__main__":
     unittest.main()
