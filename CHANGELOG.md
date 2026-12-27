@@ -20,6 +20,10 @@ formato Keep a Changelog.
 - Botão de tesoura na **Fila** e no **Histórico** para abrir o vídeo baixado direto na edição.
 - Ctrl+7 abre a página nova; os atalhos que já existiam não mudaram.
 
+### Segurança
+
+- `filelock` 4.3.3, que corrige as vulnerabilidades publicadas em dezembro na 4.2.4.
+
 ## [1.17.0] - 2026-11-22
 
 ### Adicionado
