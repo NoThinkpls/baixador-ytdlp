@@ -781,8 +781,8 @@ class EditorPage(QWidget):
         self.frame.setFixedSize(width, height)
         self.meter.setFixedHeight(max(200, min(height, 420)))
         # Medido, e não fixo: outra fonte ou idioma muda a largura dos botões.
-        parts = [[box.itemAt(index).minimumSize().width() for index in range(box.count())]
-                 for box in self.control_lines]
+        parts = [[item.minimumSize().width() for item in map(box.itemAt, range(box.count()))
+                  if item is not None] for box in self.control_lines]
         stacked = max(max(widths) for widths in parts)
         in_line = max(sum(widths) + 8 * (len(widths) - 1) for widths in parts)
         beside = room - width - strip - 18 >= stacked
