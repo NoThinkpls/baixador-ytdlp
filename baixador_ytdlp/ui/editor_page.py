@@ -61,7 +61,7 @@ STEPS = [("−1 min", -60.0), ("−10 s", -10.0), ("−1 s", -1.0), ("+1 s", 1.0
 JOINT_LEAD = 3.0          # "Conferir cortes" toca a partir de 3 s antes da emenda
 PLAYER_WIDTH = 560        # tamanho inicial do player; o canto dele se arrasta
 PLAYER_SMALLEST = 240
-PAGE_CHROME = 114         # margens entre a página e o player
+PAGE_CHROME = 100         # margens entre a página e o player, fora a barra de rolagem
 
 
 class FrameView(QWidget):
@@ -772,9 +772,13 @@ class EditorPage(QWidget):
         self._marks_changed()
 
     # ------------------------------------------------------------- tamanho do player
+    def _room(self) -> int:
+        # A barra de rolagem tem outra largura em cada sistema.
+        return self.width() - PAGE_CHROME - self.page.verticalScrollBar().sizeHint().width()
+
     def _place_player(self) -> None:
         """Aplica a largura escolhida dentro do que cabe e põe os botões ao lado ou embaixo."""
-        room = self.width() - PAGE_CHROME
+        room = self._room()
         strip = MixerStrip.WIDTH + 18 if self._live else 0
         width = max(PLAYER_SMALLEST, min(self._player_width, room - strip))
         height = round(width * 9 / 16)
@@ -793,7 +797,7 @@ class EditorPage(QWidget):
                              else QBoxLayout.Direction.TopToBottom)
 
     def _resize_player(self, width: int) -> None:
-        room = self.width() - PAGE_CHROME - (MixerStrip.WIDTH + 18 if self._live else 0)
+        room = self._room() - (MixerStrip.WIDTH + 18 if self._live else 0)
         self._player_width = max(PLAYER_SMALLEST, min(width, room))
         self._place_player()
 
