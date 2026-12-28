@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QImage, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -102,6 +102,101 @@ class EditorPageTests(unittest.TestCase):
         self.assertEqual((self.cfg.editor_fade_in, self.cfg.editor_compressor,
                           self.cfg.editor_use_gpu), (3.0, "medium", False))
         page.worker = None
+
+    def test_formato_de_audio_troca_a_extensao_e_esconde_o_video(self) -> None:
+        page = self.page
+        page.format_combo.setCurrentIndex(page.format_combo.findData(".mp3"))
+        self.assertEqual(Path(page.destination_edit.text()).name, "saida.mp3")
+        self.assertTrue(page._options().audio_only)
+        self.assertTrue(page.codec_row.isHidden() and page.gpu_row.isHidden())
+        self.assertFalse(page.quality_row.isHidden())
+        self.assertEqual(page.run_button.text(), "Salvar áudio")
+        page.destination_edit.setText(str(self.source.with_name("aula 1.5.wav")))   # digitando
+        self.assertEqual(page.format_combo.currentData(), ".wav")
+        self.assertTrue(page.quality_row.isHidden())
+        page.destination_edit.setText(str(self.source.with_name("aula 1.5")))
+        page.format_combo.setCurrentIndex(page.format_combo.findData(".mkv"))
+        self.assertEqual(Path(page.destination_edit.text()).name, "aula 1.5.mkv")
+        self.assertFalse(page.codec_row.isHidden())
+        self.assertEqual(page.run_button.text(), "Salvar vídeo")
+
+    def _mouse(self, widget, kind, x: float, y: float) -> None:
+        point = QPointF(x, y)
+        QApplication.sendEvent(widget, QMouseEvent(
+            kind, point, widget.mapToGlobal(point), Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+
+    def test_volume_arrastado_no_medidor(self) -> None:
+        page, meter = self.page, self.page.meter
+        page._playing_edited, page._playing_gain = True, 0.0
+        self._mouse(meter, QEvent.Type.MouseButtonPress, meter.FADER, meter._gain_y(0))
+        self._mouse(meter, QEvent.Type.MouseMove, meter.FADER, meter._gain_y(6))
+        self.assertAlmostEqual(page.player.trim, 6.0, delta=0.5)          # já se ouve
+        self._mouse(meter, QEvent.Type.MouseButtonRelease, meter.FADER, meter._gain_y(6))
+        self.assertAlmostEqual(page._options().gain, 6.0, delta=0.5)
+        self.assertEqual(page.gain_step.value(), page._options().gain)
+        page.gain_step.setValue(-2.5)
+        self.assertEqual(meter.gain, -2.5)
+        QTest.keyClick(meter, Qt.Key.Key_Up)
+        self.assertEqual(page._options().gain, -2.0)
+        self._mouse(meter, QEvent.Type.MouseButtonDblClick, meter.FADER, meter._gain_y(0))
+        self.assertEqual(page._options().gain, 0.0)
+        meter.set_levels(-30, -20, -18, -8, -2)
+        meter.grab()                                                      # desenha sem erro
+
+    def test_limiar_arrastado_vira_compressor_personalizado(self) -> None:
+        page, meter = self.page, self.page.meter
+        page._loudness_ready(page._loaded, np.full(36000, -35, dtype=np.float32))
+        self.assertIsNone(meter.threshold)
+        page.compressor_combo.setCurrentIndex(page.compressor_combo.findData("medium"))
+        self.assertAlmostEqual(meter.threshold, -39, delta=0.1)     # -24 depois de +15 dB
+        self.assertTrue(all(row.isHidden() for row in page._compressor_rows))
+        self._mouse(meter, QEvent.Type.MouseButtonPress, 20, meter._level_y(-39))
+        self._mouse(meter, QEvent.Type.MouseMove, 20, meter._level_y(-45))
+        self._mouse(meter, QEvent.Type.MouseButtonRelease, 20, meter._level_y(-45))
+        options = page._options()
+        self.assertEqual(options.compressor, "custom")
+        self.assertAlmostEqual(options.custom.threshold, -45, delta=1)
+        self.assertEqual((options.custom.ratio, options.custom.attack, options.custom.release),
+                         (3, 10, 200))                              # o resto veio do "médio"
+        self.assertFalse(any(row.isHidden() for row in page._compressor_rows))
+
+    def test_player_redimensiona_pelo_canto_e_guarda_o_tamanho(self) -> None:
+        page, frame = self.page, self.page.frame
+        page.show()
+        page.resize(1500, 800)
+        before, clicks = frame.width(), []
+        frame.clicked.connect(lambda: clicks.append(True))
+        corner = (frame.width() - 6, frame.height() - 6)
+        self._mouse(frame, QEvent.Type.MouseButtonPress, *corner)
+        self._mouse(frame, QEvent.Type.MouseMove, corner[0] + 240, corner[1])
+        self._mouse(frame, QEvent.Type.MouseButtonRelease, corner[0] + 240, corner[1])
+        self.assertEqual(frame.width(), before + 240)
+        self.assertEqual(frame.height(), round(frame.width() * 9 / 16))
+        self.assertEqual((self.cfg.editor_player_width, clicks), (before + 240, []))
+        self.assertEqual(page.player.size, (960, 540))              # imagem acompanha
+        page.resize(800, 700)                                       # janela menor: cabe
+        self.assertLess(frame.width(), 520)
+        page.resize(1500, 800)
+        self.assertEqual(frame.width(), before + 240)               # e volta ao escolhido
+
+    def test_tela_cheia_mostra_o_mesmo_e_sai_com_esc(self) -> None:
+        page = self.page
+        page._open_full()
+        full = page._full
+        self.assertTrue(full.isVisible())
+        full.view.setFixedSize(1920, 1080)
+        full.sized.emit()
+        self.assertEqual(page.player.size, (1280, 720))
+        image = QImage(64, 36, QImage.Format.Format_RGB888)
+        page.player.frame_ready.emit(image)
+        self.assertEqual(full.view.image.size(), image.size())
+        with patch.object(page, "seek") as seek:
+            QTest.keyClick(full, Qt.Key.Key_Right)
+        seek.assert_called_once_with(page.timeline.position + 5)
+        QTest.keyClick(full, Qt.Key.Key_Escape)
+        self.assertFalse(full.isVisible())
+        self.assertEqual(page.player.size, (640, 360))
 
     def test_trocar_de_video_zera_as_marcas(self) -> None:
         self.page.start_edit.setText("10:00")
@@ -205,7 +300,7 @@ class EditorPageTests(unittest.TestCase):
 
     def test_todo_texto_tem_traducao_em_ingles(self) -> None:
         missing = set()
-        for name in ("ui/editor_page.py", "ui/timeline.py"):
+        for name in ("ui/editor_page.py", "ui/timeline.py", "ui/mixer.py"):
             tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)

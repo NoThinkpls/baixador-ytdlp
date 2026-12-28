@@ -68,10 +68,12 @@ A página **Editar vídeo** prepara uma live, aula ou palestra longa para public
 2. Clique na linha do tempo ou use os botões de tempo para mover o cursor. **Tocar** (ou a barra de espaço) toca o vídeo ali mesmo, já com o que você escolheu; desligue **Tocar com os ajustes** para comparar com o original. Para ajustar com precisão, aproxime com **+** ou Ctrl + roda do mouse.
 3. Clique em **Começar aqui** e **Terminar aqui**, ou digite os tempos.
 4. Para tirar um trecho do meio, leve o cursor ao início dele e clique em **Tirar a partir daqui**; leve ao fim e clique em **Tirar até aqui**. A lixeira ao lado do trecho desfaz.
-5. Em **Som**, escolha o volume final e, se a voz varia muito, um compressor. Em **Entrada, saída e emendas**, o fade in, o fade out e como ficam as emendas.
+5. Em **Som**, escolha o volume final e, se a voz varia muito, um compressor. Em **Entrada, saída e emendas**, o fade in, o fade out e como ficam as emendas. Para acertar o volume de ouvido, toque o vídeo e arraste o controle **Volume** ao lado do player. A seta na barra **Original** muda o limiar do compressor.
 6. **Conferir cortes** toca a próxima emenda, a partir de 3 segundos antes. O volume do player é calculado por amostra e pode variar um pouco do arquivo final. Se estiver bom, clique em **Salvar vídeo**.
 
-As escolhas de som, fade e codec ficam salvas para o próximo vídeo.
+Para salvar só o áudio, escolha MP3, M4A, Opus, FLAC ou WAV em **Formato**. O player aumenta arrastando o canto de baixo, e o botão ao lado do tempo abre a tela cheia (Esc sai).
+
+As escolhas de som, fade, formato e codec ficam salvas para o próximo vídeo. O volume à mão volta a zero.
 
 ## Cortes verticais
 

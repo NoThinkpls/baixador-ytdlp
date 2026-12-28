@@ -8,13 +8,14 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter
+from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPen
 from PySide6.QtWidgets import (QBoxLayout, QFileDialog, QHBoxLayout, QSizePolicy, QVBoxLayout,
                                QWidget)
 
 from ..clips import format_clock
-from ..editor import (LOUDNESS_STEP, MAX_REMOVED, WATCH_SECONDS, WAVE_STEP, AudioPlan, EditError,
-                      EditOptions, Piece, apply_plan, compressor_plan, default_destination,
+from ..editor import (AUDIO_CONTAINERS, COMPRESSOR_PRESETS, GAIN_LIMIT, LIVE_SIZES,
+                      LOSSLESS_AUDIO, LOUDNESS_STEP, MAX_REMOVED, WATCH_SECONDS,
+                      WAVE_STEP, AudioPlan, Compressor, EditError, EditOptions, Piece, apply_plan, compressor_plan, default_destination,
                       edited_to_source, estimated_plan, kept_levels, kept_pieces, loudness_of,
                       parse_moment, sample_pieces, source_to_edited, total_length)
 from ..gpu import BACKEND_NAMES, backend_of
@@ -23,10 +24,11 @@ from ..workers import (CompressorSampleWorker, EditWorker, ThumbnailStripWorker,
                        WaveformWorker)
 from . import icons, player, theme
 from .clips_page import VIDEO_FILTER, FrameGrabber, field_time
-from .components import (Button, Divider, Headline, IconButton, InsetGroup, Muted, PageHeader,
+from .components import (Button, DecimalStepper, Divider, Headline, IconButton, InsetGroup, Muted, PageHeader,
                          PrimaryButton, ProgressBar, ScrollColumn, SectionLabel, Select,
-                         SettingRow, Switch, TextField, Toast)
+                         SettingRow, Stepper, Switch, TextField, Toast)
 from .i18n import tr
+from .mixer import FLOOR, MixerStrip
 from .player import LivePlayer
 from .timeline import Timeline
 
@@ -35,7 +37,21 @@ FADES = [("Sem fade", 0.0), ("0,5 segundo", 0.5), ("1 segundo", 1.0), ("1,5 segu
 JOINTS = [("Corte seco", "cut"), ("Escurecer rápido", "dip")]
 LEVELS = [("-14 LUFS — YouTube e Spotify", "-14"), ("-16 LUFS — web e podcast", "-16"),
           ("-23 LUFS — TV (EBU R128)", "-23"), ("Manter o volume original", "off")]
-COMPRESSORS = [("Desligado", "off"), ("Leve", "light"), ("Médio", "medium"), ("Forte", "strong")]
+COMPRESSORS = [("Desligado", "off"), ("Leve", "light"), ("Médio", "medium"), ("Forte", "strong"),
+               ("Personalizado", "custom")]
+FORMATS = [("Vídeo MP4 — abre em tudo", ".mp4"), ("Vídeo MKV", ".mkv"), ("Vídeo MOV", ".mov"),
+           ("Só o áudio — MP3", ".mp3"), ("Só o áudio — M4A (AAC)", ".m4a"),
+           ("Só o áudio — Opus", ".opus"), ("Só o áudio — FLAC, sem perdas", ".flac"),
+           ("Só o áudio — WAV, sem compressão", ".wav")]
+COMPRESSOR_STEPS = (
+    ("editor_comp_threshold", "Limiar", "Só o que passa deste volume é segurado. Também se "
+     "arrasta pela seta no medidor Original.", " dB", -60, 0),
+    ("editor_comp_ratio", "Proporção", "Quanto segura: com 3, a cada 3 dB acima do limiar "
+     "passa 1.", " : 1", 2, 20),
+    ("editor_comp_attack", "Ataque", "Tempo para começar a segurar.", " ms", 1, 200),
+    ("editor_comp_release", "Liberação", "Tempo para soltar depois que o som baixa.", " ms", 10,
+     1000),
+)
 CODECS = [("H.264 — abre em tudo", "h264"), ("H.265 — arquivo menor", "hevc"),
           ("AV1 — o menor, mais lento", "av1")]
 QUALITIES = [("Alta — recomendada", "high"), ("Equilibrada", "balanced"),
@@ -43,16 +59,25 @@ QUALITIES = [("Alta — recomendada", "high"), ("Equilibrada", "balanced"),
 STEPS = [("−1 min", -60.0), ("−10 s", -10.0), ("−1 s", -1.0), ("+1 s", 1.0), ("+10 s", 10.0),
          ("+1 min", 60.0)]
 JOINT_LEAD = 3.0          # "Conferir cortes" toca a partir de 3 s antes da emenda
-METER_FLOOR = -60.0
+PLAYER_WIDTH = 560        # tamanho inicial do player; o canto dele se arrasta
+PLAYER_SMALLEST = 240
+PAGE_CHROME = 112         # margens entre a página e o player
+CONTROLS_WIDTH = 345      # menor largura em que os botões cabem ao lado do player
 
 
 class FrameView(QWidget):
     """O vídeo: o quadro no ponto do cursor ou, tocando, a imagem do player."""
 
     clicked = Signal()
+    resized = Signal(int)            # largura pedida, enquanto o canto é arrastado
+    resize_finished = Signal()
+    GRIP = 24
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.resizable = True
+        self._grab: float | None = None
+        self.setMouseTracking(True)
         self.image = QImage()
         self.playable = False        # mostra o botão de tocar por cima do quadro parado
         self.setFixedSize(QSize(480, 270))
@@ -64,13 +89,44 @@ class FrameView(QWidget):
 
     def set_playable(self, playable: bool) -> None:
         self.playable = playable
-        self.setCursor(Qt.CursorShape.PointingHandCursor if playable
-                       else Qt.CursorShape.ArrowCursor)
+        self._point_cursor(False)
         self.update()
 
+    def _on_grip(self, point) -> bool:
+        return (self.resizable and point.x() >= self.width() - self.GRIP
+                and point.y() >= self.height() - self.GRIP)
+
+    def _point_cursor(self, grip: bool) -> None:
+        self.setCursor(Qt.CursorShape.SizeFDiagCursor if grip else
+                       Qt.CursorShape.PointingHandCursor if self.playable
+                       else Qt.CursorShape.ArrowCursor)
+
     def mousePressEvent(self, event):  # noqa: N802 - assinatura do Qt
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._on_grip(event.position()):
+            self._grab = self.width() - event.globalPosition().x()
+        else:
             self.clicked.emit()
+
+    def mouseMoveEvent(self, event):  # noqa: N802 - assinatura do Qt
+        if self._grab is None:
+            self._point_cursor(self._on_grip(event.position()))
+        else:
+            self.resized.emit(round(event.globalPosition().x() + self._grab))
+
+    def mouseReleaseEvent(self, _event):  # noqa: N802 - assinatura do Qt
+        if self._grab is not None:
+            self._grab = None
+            self.resize_finished.emit()
+
+    def mouseDoubleClickEvent(self, event):  # noqa: N802 - assinatura do Qt
+        if self._on_grip(event.position()):
+            self._grab = None
+            self.resized.emit(PLAYER_WIDTH)
+            self.resize_finished.emit()
+        else:
+            self.mousePressEvent(event)
 
     def paintEvent(self, _event):  # noqa: N802 - assinatura do Qt
         painter = QPainter(self)
@@ -84,6 +140,7 @@ class FrameView(QWidget):
             painter.setFont(theme.footnote())
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
                              tr("O quadro do vídeo aparece aqui"))
+            self._paint_grip(painter)
             return
         size = self.image.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
         painter.drawImage(QRectF((self.width() - size.width()) / 2,
@@ -96,63 +153,71 @@ class FrameView(QWidget):
             painter.drawEllipse(middle, 28, 28)
             painter.drawPixmap(int(middle.x()) - 13, int(middle.y()) - 14,
                                icons.pixmap("play", "#FFFFFF", 28))
+        self._paint_grip(painter)
+
+    def _paint_grip(self, painter: QPainter) -> None:
+        if not self.resizable:
+            return
+        right, bottom = self.width() - 5, self.height() - 5
+        for color, shift in ((QColor(0, 0, 0, 160), 1), (QColor(255, 255, 255, 210), 0)):
+            painter.setPen(QPen(color, 2))
+            for size in (6, 12):
+                painter.drawLine(right - size + shift, bottom + shift, right + shift,
+                                 bottom - size + shift)
 
 
-class LevelMeter(QWidget):
-    """Duas barras: o volume do original e o do som ajustado, no mesmo instante."""
+class FullScreen(QWidget):
+    """O mesmo player ocupando a tela. Esc sai, espaço toca ou pausa, setas andam 5 s."""
+
+    closed = Signal()
+    toggled = Signal()
+    stepped = Signal(float)
+    sized = Signal()                 # só depois disto a largura é a da tela
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.before = self.after = METER_FLOOR
-        self.target: float | None = None
-        self.setFixedHeight(56)
-        self.setMinimumWidth(220)
-        self.setAccessibleName(tr("Medidor de volume"))
-        self.setToolTip(tr("Volume neste instante, antes e depois dos ajustes. O risco é o "
-                           "volume escolhido."))
+        super().__init__(parent, Qt.WindowType.Window)
+        self.setWindowTitle(tr("Editar vídeo"))
+        self.setStyleSheet("background: black;")
+        self.view = FrameView(self)
+        self.view.resizable = False
+        self.view.clicked.connect(self.toggled)
+        self.hint = Muted("Esc sai da tela cheia · espaço toca ou pausa · setas andam 5 segundos",
+                          self, wrap=False)
+        self.hint.setStyleSheet("color: white; background: rgba(0,0,0,0.6); padding: 8px 14px;")
+        self.hint_timer = QTimer(self)
+        self.hint_timer.setSingleShot(True)
+        self.hint_timer.setInterval(3500)
+        self.hint_timer.timeout.connect(self.hint.hide)
 
-    def set_levels(self, before: float, after: float) -> None:
-        # Sobe na hora e desce devagar, como num medidor de mesa de som.
-        self.before = max(METER_FLOOR, before, self.before - 1.5)
-        self.after = max(METER_FLOOR, after, self.after - 1.5)
-        self.update()
+    def open(self, image: QImage, playable: bool) -> None:
+        self.view.set_image(image)
+        self.view.set_playable(playable)
+        self.hint.show()
+        self.hint_timer.start()
+        self.showFullScreen()
+        self.activateWindow()
+        self.setFocus()
 
-    def clear(self) -> None:
-        self.before = self.after = METER_FLOOR
-        self.update()
+    def resizeEvent(self, event):  # noqa: N802 - assinatura do Qt
+        super().resizeEvent(event)
+        self.view.setFixedSize(self.size())
+        self.hint.adjustSize()
+        self.hint.move((self.width() - self.hint.width()) // 2, 24)
+        self.hint.raise_()
+        self.sized.emit()
 
-    def set_target(self, target: float | None) -> None:
-        self.target = target
-        self.update()
+    def keyPressEvent(self, event):  # noqa: N802 - assinatura do Qt
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+        elif event.key() == Qt.Key.Key_Space:
+            self.toggled.emit()
+        elif event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            self.stepped.emit(-5.0 if event.key() == Qt.Key.Key_Left else 5.0)
 
-    def paintEvent(self, _event):  # noqa: N802 - assinatura do Qt
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setFont(theme.caption())
-        metrics = painter.fontMetrics()
-        names = (tr("Original"), tr("Ajustado"))
-        left = max(metrics.horizontalAdvance(name) for name in names) + 10
-        right = self.width() - metrics.horizontalAdvance("−60 dB") - 8
-        for index, (name, value) in enumerate(zip(names, (self.before, self.after), strict=True)):
-            top = index * 28 + 2
-            painter.setPen(theme.qcolor("text_secondary"))
-            painter.drawText(QRectF(0, top, left, 22), Qt.AlignmentFlag.AlignVCenter, name)
-            text = "—" if value <= METER_FLOOR else f"−{abs(value):.0f} dB"
-            painter.drawText(QRectF(right + 8, top, self.width() - right - 8, 22),
-                             Qt.AlignmentFlag.AlignVCenter, text)
-            bar = QRectF(left, top + 5, right - left, 12)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(theme.qcolor("field"))
-            painter.drawRoundedRect(bar, 4, 4)
-            share = (value - METER_FLOOR) / -METER_FLOOR
-            if share > 0:
-                painter.setBrush(theme.qcolor("text_tertiary" if index == 0 else "success"))
-                painter.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * min(1, share),
-                                               bar.height()), 4, 4)
-            if index == 1 and self.target is not None:
-                x = bar.left() + bar.width() * (self.target - METER_FLOOR) / -METER_FLOOR
-                painter.fillRect(QRectF(x - 1, bar.top() - 3, 2, bar.height() + 6),
-                                 theme.qcolor("warning"))
+    def closeEvent(self, event):  # noqa: N802 - assinatura do Qt
+        super().closeEvent(event)
+        self.hide()                      # quem ouve o aviso já a vê fechada
+        self.closed.emit()
 
 
 class RemovedRow(QWidget):
@@ -225,6 +290,8 @@ class EditorPage(QWidget):
         self._playing_pieces: list[Piece] = []
         self._playing_edited = True
         self._shown_position = 0.0
+        self._full: FullScreen | None = None
+        self._playing_gain = 0.0               # o volume com que o FFmpeg está tocando
         self.player = LivePlayer(self)
         self.player.position_changed.connect(self._player_moved)
         self.player.level_changed.connect(self._player_level)
@@ -251,9 +318,16 @@ class EditorPage(QWidget):
         self._build_ui()
         self._load_choices()
         self.player.frame_ready.connect(self.frame.set_image)
+        self.frame.resized.connect(self._resize_player)
+        self.frame.resize_finished.connect(self._player_resized)
+        self.player.frame_ready.connect(self._full_frame)
         for combo in (self.level_combo, self.compressor_combo, self.fade_in_combo,
                       self.fade_out_combo, self.joint_combo):
             combo.currentIndexChanged.connect(self._marks_changed)
+        for step, _name in self._compressor_steps:
+            step.valueChanged.connect(self._marks_changed)
+        self.gain_step.valueChanged.connect(self._gain_typed)
+        self.compressor_combo.currentIndexChanged.connect(self._compressor_picked)
         self._marks_changed()
 
     # ------------------------------------------------------------------ interface
@@ -303,7 +377,7 @@ class EditorPage(QWidget):
         group.add_row(self._path_row(
             group, "Vídeo de origem",
             "O original nunca é alterado. Um vídeo baixado pelo app também abre aqui pelo "
-            "botão de tesoura na Fila e no Histórico.", self.source_edit, button))
+            "botão Editar da Fila e do Histórico.", self.source_edit, button))
         return group
 
     def _times_group(self) -> InsetGroup:
@@ -317,8 +391,19 @@ class EditorPage(QWidget):
         self.top_line.setSpacing(18)
         self.frame = FrameView(host)
         self.frame.clicked.connect(self._toggle_play)
-        self.top_line.addWidget(self.frame, 0, Qt.AlignmentFlag.AlignTop)
-        self.top_line.addWidget(self._cursor_panel(host), 1)
+        self.meter = MixerStrip(host)
+        self.meter.setVisible(self._live)
+        self.meter.gain_dragged.connect(self._gain_dragged)
+        self.meter.gain_changed.connect(self._gain_released)
+        self.meter.threshold_changed.connect(self._threshold_dragged)
+        self.controls = self._cursor_panel(host)
+        self.frame_line = QHBoxLayout()
+        self.frame_line.setSpacing(18)
+        self.frame_line.addWidget(self.frame, 0, Qt.AlignmentFlag.AlignTop)
+        self.frame_line.addWidget(self.meter, 0, Qt.AlignmentFlag.AlignTop)
+        self.frame_line.addStretch(1)
+        self.top_line.addLayout(self.frame_line)
+        self.top_line.addWidget(self.controls, 1, Qt.AlignmentFlag.AlignTop)
         column.addLayout(self.top_line)
 
         self.timeline = Timeline(host)
@@ -394,8 +479,16 @@ class EditorPage(QWidget):
         self.position_edit.setText("00:00")
         self.position_edit.editingFinished.connect(self._position_typed)
         head.addWidget(self.position_edit)
+        self.full_button = IconButton("expand", "Tela cheia", panel)
+        self.full_button.clicked.connect(self._open_full)
+        head.addWidget(self.full_button)
         head.addStretch(1)
-        column.addLayout(head)
+        # Embaixo do player os botões ficam em duas linhas; ao lado dele, empilhados.
+        self.control_lines = [QBoxLayout(QBoxLayout.Direction.TopToBottom) for _ in range(2)]
+        for box in self.control_lines:
+            box.setSpacing(8)
+            column.addLayout(box)
+        self.control_lines[0].addLayout(head)
         steps = QHBoxLayout()
         steps.setSpacing(6)
         self._player_buttons: list[Button] = []
@@ -407,7 +500,7 @@ class EditorPage(QWidget):
             steps.addWidget(button)
             self._player_buttons.append(button)
         steps.addStretch(1)
-        column.addLayout(steps)
+        self.control_lines[0].addLayout(steps, 1)
         marks = QHBoxLayout()
         marks.setSpacing(8)
         self.begin_button = Button("Começar aqui", "check", "secondary", panel)
@@ -419,7 +512,7 @@ class EditorPage(QWidget):
         marks.addWidget(self.begin_button)
         marks.addWidget(self.finish_button)
         marks.addStretch(1)
-        column.addLayout(marks)
+        self.control_lines[1].addLayout(marks)
         extra = QHBoxLayout()
         extra.setSpacing(8)
         self.cut_button = Button("Tirar a partir daqui", "cut", "secondary", panel)
@@ -430,7 +523,7 @@ class EditorPage(QWidget):
         extra.addWidget(self.cut_button)
         extra.addWidget(self.watch_button)
         extra.addStretch(1)
-        column.addLayout(extra)
+        self.control_lines[1].addLayout(extra)
         self.adjusted_line = QWidget(panel)
         adjusted = QHBoxLayout(self.adjusted_line)
         adjusted.setContentsMargins(0, 2, 0, 0)
@@ -444,10 +537,8 @@ class EditorPage(QWidget):
         adjusted.addStretch(1)
         self.adjusted_line.setToolTip(tr("Ligado: já com cortes, fades, volume e compressor. "
                                          "Desligado: o vídeo original."))
-        self.meter = LevelMeter(panel)
-        for widget in (self.adjusted_line, self.meter):
-            widget.setVisible(self._live)
-            column.addWidget(widget)
+        self.adjusted_line.setVisible(self._live)
+        self.control_lines[1].addWidget(self.adjusted_line, 1)
         self.watch_button.setVisible(not self._live)
         self._player_buttons += [self.play_button, self.begin_button, self.finish_button, self.cut_button]
         return panel
@@ -459,15 +550,35 @@ class EditorPage(QWidget):
         return combo
 
     def _sound_group(self) -> InsetGroup:
-        group = InsetGroup(self)
+        group = self.sound_group = InsetGroup(self)
         self.level_combo = self._select(group, LEVELS)
         group.add_row(SettingRow(
             "Nivelar o volume", "Mede só o que fica no vídeo e leva ao volume escolhido, "
             "segurando os picos.", self.level_combo, group))
+        self.gain_step = DecimalStepper(group)
+        self.gain_step.setRange(-GAIN_LIMIT, GAIN_LIMIT)
+        self.gain_step.spin.setSuffix(" dB")
+        self.gain_step.spin.setFixedWidth(92)
+        self.gain_step.spin.setAccessibleName(tr("Volume à mão"))
+        group.add_row(SettingRow(
+            "Volume à mão", "Soma ao nivelamento, ou ao volume original. É o mesmo controle que "
+            "se arrasta ao lado do player.", self.gain_step, group))
         self.compressor_combo = self._select(group, COMPRESSORS)
         group.add_row(SettingRow(
             "Compressor", "Aproxima a voz baixa da voz alta. Bom para quem ora fala perto, ora "
             "longe do microfone.", self.compressor_combo, group))
+        self._compressor_steps: list[tuple[Stepper, str]] = []
+        self._compressor_rows: list[SettingRow] = []
+        for name, title, subtitle, suffix, low, high in COMPRESSOR_STEPS:
+            step = Stepper(group)
+            step.setRange(low, high)
+            step.spin.setSuffix(suffix)
+            step.spin.setFixedWidth(92)
+            step.spin.setAccessibleName(tr(title))
+            row = SettingRow(title, subtitle, step, group)
+            group.add_row(row)
+            self._compressor_steps.append((step, name))
+            self._compressor_rows.append(row)
         return group
 
     def _finish_group(self) -> InsetGroup:
@@ -487,10 +598,16 @@ class EditorPage(QWidget):
         return group
 
     def _output_group(self) -> InsetGroup:
-        group = InsetGroup(self)
+        group = self.output_group = InsetGroup(self)
+        self.format_combo = self._select(group, FORMATS)
+        group.add_row(SettingRow(
+            "Formato", "Só o áudio leva os mesmos cortes, volume, compressor e fades.",
+            self.format_combo, group))
+        self.format_combo.currentIndexChanged.connect(self._format_changed)
         self.codec_combo = self._select(group, CODECS)
-        group.add_row(SettingRow("Codec de vídeo", "A resolução do original é mantida.",
-                                 self.codec_combo, group))
+        self.codec_row = SettingRow("Codec de vídeo", "A resolução do original é mantida.",
+                                    self.codec_combo, group)
+        group.add_row(self.codec_row)
         self.codec_combo.currentIndexChanged.connect(self._gpu_text)
         self.gpu_switch = Switch(group)
         self.gpu_row = SettingRow(
@@ -498,16 +615,17 @@ class EditorPage(QWidget):
             self.gpu_switch, group)
         group.add_row(self.gpu_row)
         self.quality_combo = self._select(group, QUALITIES)
-        group.add_row(SettingRow("Qualidade do vídeo",
-                                 "Quanto maior a qualidade, maior o arquivo final.",
-                                 self.quality_combo, group))
+        self.quality_row = SettingRow("Qualidade",
+                                      "Quanto maior a qualidade, maior o arquivo final.",
+                                      self.quality_combo, group)
+        group.add_row(self.quality_row)
         self.destination_edit = TextField("A saída será sugerida ao escolher o arquivo", group)
-        self.destination_edit.textChanged.connect(self._update_enabled)
+        self.destination_edit.textChanged.connect(self._destination_changed)
         button = Button("Escolher local", "save", "secondary", group)
         button.clicked.connect(self._choose_destination)
         group.add_row(self._path_row(
-            group, "Salvar resultado", "Use .mp4, .mkv ou .mov. Um arquivo existente nunca é "
-            "substituído.", self.destination_edit, button))
+            group, "Salvar resultado", "A extensão acompanha o formato. Um arquivo existente "
+            "nunca é substituído.", self.destination_edit, button))
         return group
 
     def _action_bar(self) -> QWidget:
@@ -558,10 +676,7 @@ class EditorPage(QWidget):
 
     def resizeEvent(self, event):  # noqa: N802 - assinatura do Qt
         super().resizeEvent(event)
-        # Em janela estreita os controles descem para baixo do quadro em vez de cortar.
-        narrow = self.width() < 920
-        self.top_line.setDirection(QBoxLayout.Direction.TopToBottom if narrow
-                                   else QBoxLayout.Direction.LeftToRight)
+        self._place_player()
 
     def showEvent(self, event):  # noqa: N802 - assinatura do Qt
         super().showEvent(event)
@@ -572,23 +687,140 @@ class EditorPage(QWidget):
     def _choices(self) -> tuple[tuple[str, Select], ...]:
         return (("editor_fade_in", self.fade_in_combo), ("editor_fade_out", self.fade_out_combo),
                 ("editor_joint", self.joint_combo), ("editor_leveling", self.level_combo),
-                ("editor_compressor", self.compressor_combo), ("editor_codec", self.codec_combo),
+                ("editor_compressor", self.compressor_combo),
+                ("editor_format", self.format_combo), ("editor_codec", self.codec_combo),
                 ("editor_quality", self.quality_combo))
 
     def _load_choices(self) -> None:
         for name, combo in self._choices():
             combo.setCurrentIndex(max(0, combo.findData(getattr(self.cfg, name))))
         self.gpu_switch.setChecked(self.cfg.editor_use_gpu)
+        for step, name in self._compressor_steps:
+            step.setValue(getattr(self.cfg, name))
+        self._compressor = str(self.compressor_combo.currentData())
+        self._show_compressor()
+        self._player_width = self.cfg.editor_player_width
+        self._place_player()
+        self._sharpen()
+        self._show_format()
 
     def _save_choices(self) -> None:
         for name, combo in self._choices():
             setattr(self.cfg, name, combo.currentData())
+        for step, name in self._compressor_steps:
+            setattr(self.cfg, name, step.value())
         self.cfg.editor_use_gpu = self.gpu_switch.isChecked()
         self.cfg.save()
 
     def set_gpu(self, gpu) -> None:
         self._gpu_encoders = list(gpu.encoders)
         self._gpu_text()
+
+    # ------------------------------------------------------------------- som à mão
+    def _show_compressor(self) -> None:
+        custom = self.compressor_combo.currentData() == "custom"
+        for row in self._compressor_rows:
+            self.sound_group.set_row_visible(row, custom)
+
+    def _compressor_picked(self, *_args) -> None:
+        """De um pronto para o personalizado, começa do mesmo som; daí a pessoa ajusta."""
+        previous, self._compressor = self._compressor, str(self.compressor_combo.currentData())
+        self._show_compressor()
+        preset = COMPRESSOR_PRESETS.get(previous)
+        if self._compressor != "custom" or preset is None:
+            return
+        steps = [step for step, _name in self._compressor_steps]
+        for step, value in zip(steps, (self._shown_threshold(previous), preset.ratio,
+                                       preset.attack, preset.release), strict=True):
+            step.blockSignals(True)
+            step.setValue(round(value))
+            step.blockSignals(False)
+        self._marks_changed()
+
+    def _shown_threshold(self, compressor: str) -> float:
+        """Onde o limiar cai no medidor do original (os prontos agem depois do ganho de entrada)."""
+        if compressor == "custom":
+            return self._compressor_steps[0][0].value()
+        pieces = self._pieces() if self.duration else None
+        original = None if pieces is None else loudness_of(kept_levels(self._levels, pieces))
+        plan = compressor_plan(replace(self._options(), compressor=compressor), original)
+        return max(FLOOR, min(0.0, COMPRESSOR_PRESETS[compressor].threshold - plan.pre_gain))
+
+    def _threshold_dragged(self, value: int) -> None:
+        if self.compressor_combo.currentData() != "custom":
+            self.compressor_combo.setCurrentIndex(self.compressor_combo.findData("custom"))
+        self._compressor_steps[0][0].setValue(value)
+
+    def _set_gain(self, value: float) -> None:
+        self.gain_step.blockSignals(True)
+        self.gain_step.setValue(value)
+        self.gain_step.blockSignals(False)
+        self.meter.set_gain(value)
+
+    def _gain_dragged(self, value: float) -> None:
+        """Arrastando, o player muda na hora; ao soltar, toca de novo com o limitador."""
+        self._set_gain(value)
+        if self._playing_edited:
+            self.player.trim = value - self._playing_gain
+        self._sound_changed()
+
+    def _gain_released(self, value: float) -> None:
+        self._set_gain(value)
+        self._marks_changed()
+
+    def _gain_typed(self, value: float) -> None:
+        self.meter.set_gain(value)
+        self._marks_changed()
+
+    # ------------------------------------------------------------- tamanho do player
+    def _place_player(self) -> None:
+        """Aplica a largura escolhida dentro do que cabe e põe os botões ao lado ou embaixo."""
+        room = self.width() - PAGE_CHROME
+        strip = MixerStrip.WIDTH + 18 if self._live else 0
+        width = max(PLAYER_SMALLEST, min(self._player_width, room - strip))
+        height = round(width * 9 / 16)
+        self.frame.setFixedSize(width, height)
+        self.meter.setFixedHeight(max(200, min(height, 420)))
+        beside = room - width - strip - 18 >= CONTROLS_WIDTH
+        self.top_line.setDirection(QBoxLayout.Direction.LeftToRight if beside
+                                   else QBoxLayout.Direction.TopToBottom)
+        for box in self.control_lines:
+            box.setDirection(QBoxLayout.Direction.LeftToRight if not beside and room >= 700
+                             else QBoxLayout.Direction.TopToBottom)
+
+    def _resize_player(self, width: int) -> None:
+        room = self.width() - PAGE_CHROME - (MixerStrip.WIDTH + 18 if self._live else 0)
+        self._player_width = max(PLAYER_SMALLEST, min(width, room))
+        self._place_player()
+
+    def _player_resized(self) -> None:
+        self.cfg.editor_player_width = self._player_width
+        self.cfg.save()
+        self._sharpen()
+
+    def _sharpen(self) -> None:
+        """Player maior pede uma imagem maior do FFmpeg; parado, vale para a próxima vez."""
+        view = self._full.view if self._full is not None and self._full.isVisible() else self.frame
+        pixels = view.width() * self.devicePixelRatioF()
+        size = next((size for size in LIVE_SIZES if size[0] * 1.15 >= pixels), LIVE_SIZES[-1])
+        if size != self.player.size:
+            self.player.size = size
+            self._restart_soon()
+
+    def _open_full(self) -> None:
+        if not self.duration or not self._live:
+            return
+        if self._full is None:
+            self._full = FullScreen(self)
+            self._full.toggled.connect(self._toggle_play)
+            self._full.stepped.connect(lambda d: self.seek(self.timeline.position + d))
+            self._full.sized.connect(self._sharpen)
+            self._full.closed.connect(self._sharpen)
+        self._full.open(self.frame.image, self.frame.playable)
+
+    def _full_frame(self, image: QImage) -> None:
+        if self._full is not None and self._full.isVisible():
+            self._full.view.set_image(image)
 
     def _gpu_text(self, *_args) -> None:
         if self._gpu_encoders is None:
@@ -619,9 +851,42 @@ class EditorPage(QWidget):
     def _choose_destination(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
             self, tr("Salvar resultado"), self.destination_edit.text().strip(),
-            "MP4 (*.mp4);;MKV (*.mkv);;MOV (*.mov)")
+            ";;".join(f"{suffix[1:].upper()} (*{suffix})" for suffix in self._format_order()))
         if path:
             self.destination_edit.setText(path)
+
+    def _format_order(self) -> list[str]:
+        """O formato escolhido primeiro: é o filtro com que a janela de salvar abre."""
+        current = str(self.format_combo.currentData())
+        return [current, *(suffix for _label, suffix in FORMATS if suffix != current)]
+
+    def _format_changed(self, *_args) -> None:
+        text = self.destination_edit.text().strip()
+        if text:
+            path = Path(text)
+            known = path.suffix.casefold() in {suffix for _label, suffix in FORMATS}
+            stem = path.stem if known else path.name
+            self.destination_edit.setText(
+                str(path.with_name(f"{stem}{self.format_combo.currentData()}")))
+        self._show_format()
+
+    def _destination_changed(self, text: str) -> None:
+        """Quem digita ``.mp3`` no nome também está escolhendo o formato."""
+        index = self.format_combo.findData(Path(text.strip()).suffix.casefold())
+        if index >= 0 and index != self.format_combo.currentIndex():
+            self.format_combo.blockSignals(True)
+            self.format_combo.setCurrentIndex(index)
+            self.format_combo.blockSignals(False)
+            self._show_format()
+        self._update_enabled()
+
+    def _show_format(self) -> None:
+        suffix = str(self.format_combo.currentData())
+        audio = suffix in AUDIO_CONTAINERS
+        self.output_group.set_row_visible(self.codec_row, not audio)
+        self.output_group.set_row_visible(self.gpu_row, not audio)
+        self.output_group.set_row_visible(self.quality_row, suffix not in LOSSLESS_AUDIO)
+        self.run_button.setText(tr("Salvar áudio" if audio else "Salvar vídeo"))
 
     def _source_changed(self, *_args) -> None:
         self._load_timer.start()
@@ -638,6 +903,7 @@ class EditorPage(QWidget):
             job.cancel()
         self._levels = np.zeros(0, dtype=np.float32)
         self._correction = 0.0
+        self._set_gain(0.0)              # é deste vídeo; no próximo surpreenderia
         self.meter.clear()
         self._loaded = source if valid else ""
         self.duration = 0.0
@@ -652,7 +918,8 @@ class EditorPage(QWidget):
         self._marks_changed()
         if not valid:
             return
-        self.destination_edit.setText(str(default_destination(Path(source))))
+        self.destination_edit.setText(str(default_destination(
+            Path(source), str(self.format_combo.currentData()))))
         worker = WaveformWorker(Path(source), self.toolchain, self)
         self._waves.append(worker)
         worker.duration_ready.connect(lambda value, s=source: self._duration_ready(s, value))
@@ -727,13 +994,17 @@ class EditorPage(QWidget):
         options = self._options()
         self.timeline.set_adjustment(pieces, self._plan(pieces), options.fade_in,
                                      options.fade_out)
-        self.meter.set_target(None if options.leveling == "off" else float(options.leveling))
         text = (f"{tr('Vídeo final')}: {format_clock(total_length(pieces))} · "
                 f"{tr('original')}: {format_clock(self.duration)}")
         original = loudness_of(kept_levels(self._levels, pieces))
+        target = None if options.leveling == "off" else float(options.leveling) + options.gain
         if original is not None:
-            target = original if options.leveling == "off" else float(options.leveling)
+            target = options.gain + (original if options.leveling == "off"
+                                     else float(options.leveling))
             text += f" · {tr('volume')}: {original:.0f} → {target:.0f} LUFS".replace("-", "−")
+        self.meter.set_target(target)
+        self.meter.set_threshold(None if options.compressor == "off"
+                                 else self._shown_threshold(options.compressor))
         self.summary.setText(text)
 
     def _measure_compressor(self) -> None:
@@ -746,7 +1017,7 @@ class EditorPage(QWidget):
         options = self._options()
         if options.compressor == "off":
             return
-        key = (self._loaded, options.compressor, tuple(pieces))
+        key = (self._loaded, options.compressor, options.custom, tuple(pieces))
         if key in self._corrections:
             self._apply_correction(self._corrections[key])
             return
@@ -801,6 +1072,7 @@ class EditorPage(QWidget):
             if position >= total_length(pieces) - 0.1:
                 position = 0.0           # no fim (ou depois dele), recomeça
             self._playing_pieces, self._playing_edited = pieces, edited
+            self._playing_gain, self.player.trim = options.gain, 0.0
             self.player.play(Path(self.toolchain.ffmpeg), options, pieces, plan, position)
 
     def _restart_soon(self, *_args) -> None:
@@ -822,15 +1094,17 @@ class EditorPage(QWidget):
         if not self.position_edit.hasFocus():
             self.position_edit.setText(field_time(int(moment)))
 
-    def _player_level(self, level: float) -> None:
+    def _player_level(self, *levels: float) -> None:
         index = int(self.timeline.position / LOUDNESS_STEP)
-        before = float(self._levels[index]) if index < len(self._levels) else METER_FLOOR
-        self.meter.set_levels(before, level)
+        before = float(self._levels[index]) if index < len(self._levels) else FLOOR
+        self.meter.set_levels(before, *levels)
 
     def _player_state(self, playing: bool) -> None:
         self.play_button.setText("Pausar" if playing else "Tocar")
         self.play_button.set_icon_name("pause" if playing else "play")
         self.frame.set_playable(self._live and bool(self.duration) and not playing)
+        if self._full is not None:
+            self._full.view.set_playable(self.frame.playable)
         if not playing:
             self.meter.clear()
             self.position_edit.setText(field_time(self.timeline.position))
@@ -842,8 +1116,11 @@ class EditorPage(QWidget):
 
     def _set_live(self, live: bool) -> None:
         self._live = live
-        for widget in (self.play_button, self.adjusted_line, self.meter):
+        for widget in (self.play_button, self.adjusted_line, self.meter, self.full_button):
             widget.setVisible(live)
+        if not live and self._full is not None:
+            self._full.close()
+        self._place_player()
         self.watch_button.setVisible(not live)
         self.frame.set_playable(live and bool(self.duration))
 
@@ -901,6 +1178,7 @@ class EditorPage(QWidget):
             return
         if source == self._loaded and not image.isNull():
             self.frame.set_image(image)
+            self._full_frame(image)
         if source != self._loaded or moment != self.timeline.position:
             self._frame_timer.start()
 
@@ -991,6 +1269,8 @@ class EditorPage(QWidget):
             joint=str(self.joint_combo.currentData()),
             leveling=str(self.level_combo.currentData()),
             compressor=str(self.compressor_combo.currentData()),
+            custom=Compressor(*(step.value() for step, _name in self._compressor_steps)),
+            gain=round(self.gain_step.value(), 1),
             video_codec=str(self.codec_combo.currentData()),
             use_gpu=self.gpu_switch.isChecked(),
             quality=str(self.quality_combo.currentData()),
@@ -1108,10 +1388,12 @@ class EditorPage(QWidget):
     def _done(self, output: str, source: str) -> None:
         self._output = output
         self._finish_ui()
-        self.status.setText(f"{tr('Vídeo pronto')}: {Path(output).name}")
+        audio = Path(output).suffix.casefold() in AUDIO_CONTAINERS
+        ready = "Áudio pronto" if audio else "Vídeo pronto"
+        self.status.setText(f"{tr(ready)}: {Path(output).name}")
         self.operation_finished.emit(output)
-        self.edit_finished.emit(output, source, tr("Vídeo editado"))
-        Toast.success("Vídeo pronto", f"{tr('Arquivo salvo em')} {output}",
+        self.edit_finished.emit(output, source, tr("Áudio editado" if audio else "Vídeo editado"))
+        Toast.success(ready, f"{tr('Arquivo salvo em')} {output}",
                       parent=self.window(), duration=7000)
 
     def _failed(self, message: str) -> None:
@@ -1137,6 +1419,8 @@ class EditorPage(QWidget):
         self._frame_timer.stop()
         self._sample_timer.stop()
         self.player.stop()
+        if self._full is not None:
+            self._full.close()
         for worker in (*self._waves, *self._thumbs, self.worker):
             if worker is not None and worker.isRunning():
                 worker.cancel()

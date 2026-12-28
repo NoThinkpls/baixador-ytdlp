@@ -664,6 +664,8 @@ class EditWorker(QThread):
         """Mede o som (duas vezes com compressor) e devolve o plano e onde a barra parou."""
         if self.preview == "watch" or not editor.wants_audio_work(self.options):
             return editor.AudioPlan(), 0.0
+        if not editor.needs_measure(self.options):
+            return editor.final_plan(self.options, editor.AudioPlan(), None, None), 0.0
         label = "Medindo o volume do vídeo…"
         middle, last = (6.0, 12.0) if self.options.compressor != "off" else (8.0, 8.0)
         original = self._measure(pieces, editor.AudioPlan(), (0.0, middle), label)
@@ -673,7 +675,7 @@ class EditWorker(QThread):
         return editor.final_plan(self.options, plan, original, measured), last
 
     def _encoder(self) -> str:
-        if self.preview or not self.options.use_gpu:
+        if self.preview or self.options.audio_only or not self.options.use_gpu:
             return ""
         try:
             encoders = detect(self.tc.ffmpeg, verify=True, query_device=False).section_encoders
@@ -706,6 +708,7 @@ class EditWorker(QThread):
             created = True
             for selected in ([encoder, ""] if encoder else [""]):
                 label = ("Preparando a prévia…" if self.preview else
+                         "Montando o áudio…" if self.options.audio_only else
                          f"Montando o vídeo na {'GPU' if selected else 'CPU'}…")
                 code, tail = self._ffmpeg(
                     editor.render_command(self.tc.ffmpeg, self.options, pieces, plan,

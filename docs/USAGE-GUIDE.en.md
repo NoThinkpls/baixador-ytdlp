@@ -46,7 +46,7 @@ The **Tools** page works locally with FFmpeg: trim, extract MP3, remux without r
 
 ## Edit video
 
-The **Edit video** page prepares a long live stream, class or talk for publishing. Pick a file (or click **Edit** on a downloaded video in **Queue** or **History**), move the cursor on the timeline and click **Start here** and **End here**. To drop a section from the middle, click **Remove from here** at its start and **Remove up to here** at its end. Choose the volume, the compressor and the fades, click **Check cuts** to play each join, and click **Save video**. **Play** (or the space bar) plays the video right there with your choices applied; turn off **Play with the adjustments** to compare with the original.
+The **Edit video** page prepares a long live stream, class or talk for publishing. Pick a file (or click **Edit** on a downloaded video in **Queue** or **History**), move the cursor on the timeline and click **Start here** and **End here**. To drop a section from the middle, click **Remove from here** at its start and **Remove up to here** at its end. Choose the volume, the compressor and the fades, click **Check cuts** to play each join, and click **Save video**. **Play** (or the space bar) plays the video right there with your choices applied; turn off **Play with the adjustments** to compare with the original. To set the volume by ear, drag the **Volume** control next to the player; the arrow on the **Original** bar changes the compressor threshold. Drag the bottom corner to resize the player, or open it full screen (Esc leaves). To save audio only, choose MP3, M4A, Opus, FLAC or WAV in **Format**.
 
 ## Vertical clips
 
