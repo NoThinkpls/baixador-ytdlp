@@ -14,7 +14,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QImage, QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QBoxLayout
 
 from baixador_ytdlp.config import Settings
 from baixador_ytdlp.editor import AudioPlan, Piece
@@ -180,6 +180,27 @@ class EditorPageTests(unittest.TestCase):
         page.resize(1500, 800)
         self.assertEqual(frame.width(), before + 240)               # e volta ao escolhido
 
+    def _settle(self) -> None:
+        for _ in range(8):               # o Qt refaz a largura mínima em algumas voltas
+            QApplication.processEvents()
+
+    def test_botoes_mudam_de_lugar_sem_alargar_a_pagina(self) -> None:
+        page = self.page
+        page.show()
+        for width in (1500, 1100, 900, 700):
+            page.resize(width, 800)
+            self._settle()
+            with self.subTest(width):
+                self.assertLessEqual(page.page.body.width(), page.page.viewport().width())
+        page.resize(1100, 800)
+        for button in (page.begin_button, page.finish_button, page.cut_button):
+            button.setMinimumWidth(340)          # fonte ou idioma de textos largos
+        self._settle()
+        page._place_player()
+        self._settle()
+        self.assertEqual(page.control_lines[1].direction(), QBoxLayout.Direction.TopToBottom)
+        self.assertLessEqual(page.page.body.width(), page.page.viewport().width())
+
     def test_tela_cheia_mostra_o_mesmo_e_sai_com_esc(self) -> None:
         page = self.page
         page._open_full()
@@ -209,9 +230,11 @@ class EditorPageTests(unittest.TestCase):
 
     def test_linha_do_tempo_arrasta_alcas_e_aproxima(self) -> None:
         page, timeline = self.page, self.page.timeline
+        self._settle()
         timeline.resize(1000, 118)
         timeline.set_wave(np.full(14400, 3000, dtype=np.float32), 0.25)
         timeline.grab()                       # desenha sem erro
+        width = timeline.width()              # o layout pode ter dado outra largura
 
         def mouse(kind, x: float) -> None:
             point = QPointF(x, 60)
@@ -220,11 +243,11 @@ class EditorPageTests(unittest.TestCase):
             QApplication.sendEvent(timeline, event)
 
         mouse(QEvent.Type.MouseButtonPress, 1)
-        mouse(QEvent.Type.MouseMove, 250)
-        mouse(QEvent.Type.MouseButtonRelease, 250)
+        mouse(QEvent.Type.MouseMove, width / 4)
+        mouse(QEvent.Type.MouseButtonRelease, width / 4)
         self.assertEqual(page.start_edit.text(), "15:00")
-        mouse(QEvent.Type.MouseButtonPress, 500)
-        mouse(QEvent.Type.MouseButtonRelease, 500)
+        mouse(QEvent.Type.MouseButtonPress, width / 2)
+        mouse(QEvent.Type.MouseButtonRelease, width / 2)
         self.assertAlmostEqual(timeline.position, 1800, delta=1)
         QTest.keyClick(timeline, Qt.Key.Key_Right)
         self.assertAlmostEqual(timeline.position, 1801, delta=1)

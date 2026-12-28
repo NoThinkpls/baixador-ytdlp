@@ -61,8 +61,7 @@ STEPS = [("−1 min", -60.0), ("−10 s", -10.0), ("−1 s", -1.0), ("+1 s", 1.0
 JOINT_LEAD = 3.0          # "Conferir cortes" toca a partir de 3 s antes da emenda
 PLAYER_WIDTH = 560        # tamanho inicial do player; o canto dele se arrasta
 PLAYER_SMALLEST = 240
-PAGE_CHROME = 112         # margens entre a página e o player
-CONTROLS_WIDTH = 345      # menor largura em que os botões cabem ao lado do player
+PAGE_CHROME = 114         # margens entre a página e o player
 
 
 class FrameView(QWidget):
@@ -387,7 +386,7 @@ class EditorPage(QWidget):
         column.setContentsMargins(16, 14, 16, 14)
         column.setSpacing(12)
 
-        self.top_line = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.top_line = QBoxLayout(QBoxLayout.Direction.TopToBottom)     # ver _place_player
         self.top_line.setSpacing(18)
         self.frame = FrameView(host)
         self.frame.clicked.connect(self._toggle_play)
@@ -781,11 +780,16 @@ class EditorPage(QWidget):
         height = round(width * 9 / 16)
         self.frame.setFixedSize(width, height)
         self.meter.setFixedHeight(max(200, min(height, 420)))
-        beside = room - width - strip - 18 >= CONTROLS_WIDTH
+        # Medido, e não fixo: outra fonte ou idioma muda a largura dos botões.
+        parts = [[box.itemAt(index).minimumSize().width() for index in range(box.count())]
+                 for box in self.control_lines]
+        stacked = max(max(widths) for widths in parts)
+        in_line = max(sum(widths) + 8 * (len(widths) - 1) for widths in parts)
+        beside = room - width - strip - 18 >= stacked
         self.top_line.setDirection(QBoxLayout.Direction.LeftToRight if beside
                                    else QBoxLayout.Direction.TopToBottom)
         for box in self.control_lines:
-            box.setDirection(QBoxLayout.Direction.LeftToRight if not beside and room >= 700
+            box.setDirection(QBoxLayout.Direction.LeftToRight if not beside and room >= in_line
                              else QBoxLayout.Direction.TopToBottom)
 
     def _resize_player(self, width: int) -> None:
