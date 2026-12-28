@@ -13,7 +13,7 @@ from .plataforma import is_macos, is_windows, pasta_dados_usuario, pasta_do_exec
 
 APP_NAME = "baixador-ytdlp"
 APP_ID = "BaixadorYtdlp"
-APP_VERSION = "1.18.3"
+APP_VERSION = "1.19.0"
 IS_WINDOWS = is_windows()
 
 
@@ -273,7 +273,13 @@ class Settings:
     editor_fade_out: float = 2.0
     editor_joint: str = "cut"             # cut | dip
     editor_leveling: str = "-14"          # LUFS ou "off"
-    editor_compressor: str = "off"        # off | light | medium | strong
+    editor_compressor: str = "off"        # off | light | medium | strong | custom
+    editor_comp_threshold: int = -30      # dB; os quatro valem só no compressor "custom"
+    editor_comp_ratio: int = 3
+    editor_comp_attack: int = 10          # ms
+    editor_comp_release: int = 200        # ms
+    editor_player_width: int = 560
+    editor_format: str = ".mp4"           # extensão de saída; as de áudio salvam só o som
     editor_codec: str = "h264"            # h264 | hevc | av1
     editor_use_gpu: bool = True
     editor_quality: str = "high"          # high | balanced | small

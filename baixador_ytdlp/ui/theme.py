@@ -396,7 +396,7 @@ def stylesheet() -> str:
     QPushButton#iconButton:checked {{ background-color: {p.accent_soft}; }}
 
     /* --------------------------------------------------------- campos */
-    QLineEdit, QSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{
+    QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{
         background-color: {p.field};
         border: 1px solid {p.border_strong};
         border-radius: {RADIUS_CONTROL}px;
@@ -407,13 +407,13 @@ def stylesheet() -> str:
         selection-color: #FFFFFF;
     }}
     QPlainTextEdit, QTextEdit {{ padding: 10px 12px; }}
-    QLineEdit:hover, QSpinBox:hover, QComboBox:hover {{ border-color: {p.accent}; }}
-    QLineEdit:focus, QSpinBox:focus, QComboBox:focus,
+    QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {{ border-color: {p.accent}; }}
+    QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus,
     QPlainTextEdit:focus, QTextEdit:focus {{
         border-color: {p.accent};
         background-color: {p.field};
     }}
-    QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{
+    QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {{
         color: {p.text_tertiary};
         border-color: {p.border};
         background-color: {'rgba(255,255,255,0.02)' if dark else 'rgba(0,0,0,0.02)'};
@@ -444,8 +444,8 @@ def stylesheet() -> str:
     }}
     /* Espaço à direita para a seta que o próprio Select desenha. */
     QComboBox {{ padding-left: 12px; padding-right: 32px; }}
-    QSpinBox {{ padding: 0 8px; }}
-    QSpinBox#innerSpin {{
+    QSpinBox, QDoubleSpinBox {{ padding: 0 8px; }}
+    QSpinBox#innerSpin, QDoubleSpinBox#innerSpin {{
         border: 1px solid {p.border_strong};
         border-radius: {RADIUS_CONTROL}px;
         padding: 0 4px;

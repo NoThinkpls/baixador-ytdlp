@@ -9,13 +9,15 @@ e devolvem widgets. Isso mantém a reformulação visual isolada da lógica.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import (Property, QEasingCurve, QEvent, QPropertyAnimation, QRectF,
-                            QSize, Qt, QTimer, Signal)
+from typing import Any
+
+from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLocale, QPropertyAnimation,
+                            QRectF, QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractButton, QComboBox, QFrame, QGraphicsOpacityEffect,
                                QHBoxLayout, QLabel, QLineEdit, QListView, QPlainTextEdit,
-                               QProgressBar, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout,
-                               QWidget)
+                               QDoubleSpinBox, QProgressBar, QScrollArea, QSizePolicy, QSpinBox,
+                               QVBoxLayout, QWidget)
 
 from . import icons, theme
 from .i18n import tr
@@ -541,6 +543,7 @@ class Stepper(QWidget):
     """Campo numérico com − e + próprios, no lugar das setinhas do sistema."""
 
     valueChanged = Signal(int)  # noqa: N815 - espelha o QSpinBox
+    SPIN: type = QSpinBox
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -551,7 +554,7 @@ class Stepper(QWidget):
 
         self.minus = IconButton("minus", "Diminuir", self, size=30, icon_size=16)
         self.plus = IconButton("plus", "Aumentar", self, size=30, icon_size=16)
-        self.spin = QSpinBox(self)
+        self.spin: Any = self.SPIN(self)
         self.spin.setObjectName("innerSpin")
         self.spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -567,14 +570,28 @@ class Stepper(QWidget):
         layout.addWidget(self.spin)
         layout.addWidget(self.plus)
 
-    def setRange(self, low: int, high: int) -> None:  # noqa: N802
+    def setRange(self, low: float, high: float) -> None:  # noqa: N802
         self.spin.setRange(low, high)
 
-    def setValue(self, value: int) -> None:  # noqa: N802
+    def setValue(self, value: float) -> None:  # noqa: N802
         self.spin.setValue(value)
 
-    def value(self) -> int:
+    def value(self):
         return self.spin.value()
+
+
+class DecimalStepper(Stepper):
+    """O mesmo campo, com uma casa decimal e passo de 0,5."""
+
+    valueChanged = Signal(float)  # noqa: N815 - espelha o QDoubleSpinBox
+    SPIN = QDoubleSpinBox
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.spin.setDecimals(1)
+        self.spin.setSingleStep(0.5)
+        self.spin.setLocale(QLocale(QLocale.Language.Portuguese if tr(",") == ","
+                                    else QLocale.Language.English))
 
 
 class ProgressBar(QProgressBar):

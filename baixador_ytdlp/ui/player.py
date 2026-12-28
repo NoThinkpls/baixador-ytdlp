@@ -18,8 +18,8 @@ from PySide6.QtCore import QObject, QTimer, Qt, Signal
 from PySide6.QtGui import QImage
 
 from ..diagnostics import report_exception
-from ..editor import (LIVE_FPS, LIVE_RATE, LIVE_SIZE, AudioPlan, EditOptions, Piece,
-                      live_commands, pieces_from, total_length)
+from ..editor import (LIVE_FPS, LIVE_RATE, LIVE_SIZE, LIVE_SIZES, PEAK_LIMIT, AudioPlan,
+                      EditOptions, Piece, live_commands, pieces_from, total_length)
 from ..processes import popen_isolated, terminate_process_tree
 
 try:
@@ -30,7 +30,6 @@ except ImportError:   # pacote sem o módulo de som: a página usa o player do s
 
 BYTES_PER_SECOND = LIVE_RATE * 4          # 16 bits, estéreo
 AUDIO_CHUNK = BYTES_PER_SECOND // 50      # 20 ms
-FRAME_BYTES = LIVE_SIZE[0] * LIVE_SIZE[1] * 3
 SINK_SECONDS = 0.3        # folga contra engasgos da interface
 STALL_SECONDS = 0.5       # imagem atrasada além disto pausa o som até ela alcançar
 START_FRAMES = 4
@@ -46,9 +45,10 @@ def available() -> bool:
 class _Reader(threading.Thread):
     """Lê blocos de tamanho fixo do FFmpeg. A fila cheia segura o FFmpeg pelo próprio pipe."""
 
-    def __init__(self, command: list[str], size: int, limit: int):
+    def __init__(self, command: list[str], size: int, limit: int, partial: bool = False):
         super().__init__(name="player-leitura", daemon=True)
         self.size = size
+        self.partial = partial       # aceita um último bloco incompleto (som)
         self.blocks: queue.Queue[bytes] = queue.Queue(limit)
         self.ended = False           # tudo lido (a fila ainda pode ter blocos)
         self.count = 0
@@ -63,7 +63,7 @@ class _Reader(threading.Thread):
         try:
             while not self._stopped.is_set():
                 data = stream.read(self.size)
-                if len(data) == self.size or (data and self.size != FRAME_BYTES):
+                if len(data) == self.size or (data and self.partial):
                     self._put(data)
                 if len(data) < self.size:
                     break
@@ -92,15 +92,25 @@ class _Reader(threading.Thread):
         return self.ended and self.blocks.empty()
 
 
-def block_power(block: bytes) -> float:
-    """Potência somada dos dois canais de um bloco de som (1.0 = escala cheia)."""
-    samples = np.frombuffer(block[:len(block) // 2 * 2], dtype="<i2").astype(np.float32)
-    return 2 * float(np.mean((samples / 32768) ** 2)) if len(samples) else 0.0
+def block_levels(block: bytes) -> np.ndarray:
+    """Potência média e pico de cada canal (1.0 = escala cheia): [[pe, pd], [e, d]]."""
+    samples = np.frombuffer(block[:len(block) // 4 * 4], dtype="<i2").astype(np.float32) / 32768
+    if not len(samples):
+        return np.zeros((2, 2), dtype=np.float32)
+    channels = samples.reshape(-1, 2)
+    return np.stack([np.mean(channels ** 2, axis=0), np.abs(channels).max(axis=0)])
 
 
-def power_db(powers) -> float:
-    """Mesma escala do volume do original (BS.1770), sem o filtro de audição."""
-    return 10 * float(np.log10(max(1e-9, sum(powers) / max(1, len(powers))))) - 0.691
+def power_db(power: float) -> float:
+    """Volume de um canal na escala do original (BS.1770, que soma os dois canais)."""
+    return 10 * float(np.log10(max(1e-9, 2 * power))) - 0.691
+
+
+def with_gain(block: bytes, gain: float) -> bytes:
+    """O volume que a pessoa está arrastando, na hora; ao soltar, o FFmpeg refaz com o limitador."""
+    samples = np.frombuffer(block[:len(block) // 2 * 2], dtype="<i2").astype(np.float32) * gain
+    top = PEAK_LIMIT * 32767
+    return np.clip(samples, -top, top).astype("<i2").tobytes()
 
 
 class LivePlayer(QObject):
@@ -108,7 +118,7 @@ class LivePlayer(QObject):
 
     frame_ready = Signal(QImage)
     position_changed = Signal(float)      # segundo do vídeo final
-    level_changed = Signal(float)         # volume do que está saindo, em dB
+    level_changed = Signal(float, float, float, float)   # dB: volume E e D, pico E e D
     state_changed = Signal(bool)          # tocando?
     finished = Signal()
     failed = Signal(str)
@@ -124,14 +134,18 @@ class LivePlayer(QObject):
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.setInterval(10)
         self._timer.timeout.connect(self._tick)
-        self._request: tuple | None = None
+        self._request: tuple[Path, EditOptions, list[Piece], AudioPlan] | None = None
         self._offset = 0.0
         self._length = 0.0           # quanto este trecho de processos vai tocar
         self._total = 0.0
         self._shown = -1
         self._pending = b""
-        self._levels: list[tuple[float, float]] = []
-        self._recent: deque[float] = deque(maxlen=METER_BLOCKS)
+        self.size: tuple[int, int] = LIVE_SIZE        # tamanho pedido pela página
+        self.trim = 0.0              # dB somados na hora, enquanto o volume é arrastado
+        self._size = LIVE_SIZE       # tamanho em uso
+        self._largest = len(LIVE_SIZES) - 1      # cai se o computador não der conta
+        self._levels: list[tuple[float, np.ndarray]] = []
+        self._recent: deque[np.ndarray] = deque(maxlen=METER_BLOCKS)
         self._written = 0
         self._clock = 0.0
         self._ticked = 0.0
@@ -163,10 +177,12 @@ class LivePlayer(QObject):
             return
         self._length = total_length(rest)
         try:
-            video, audio = live_commands(ffmpeg, options, rest, plan, position, self._total)
+            self._size = min(self.size, LIVE_SIZES[self._largest])
+            video, audio = live_commands(ffmpeg, options, rest, plan, position, self._total,
+                                         self._size)
             # 1 s de imagem e 1 s de som de folga; o resto espera no pipe do FFmpeg.
-            self._video = _Reader(video, FRAME_BYTES, LIVE_FPS)
-            self._audio = _Reader(audio, AUDIO_CHUNK, 50)
+            self._video = _Reader(video, self._size[0] * self._size[1] * 3, LIVE_FPS)
+            self._audio = _Reader(audio, AUDIO_CHUNK, 50, partial=True)
         except OSError as exc:
             report_exception("player da edição", exc)
             self.stop()
@@ -236,7 +252,10 @@ class LivePlayer(QObject):
                     self._pending = self._audio.blocks.get_nowait()
                 except queue.Empty:
                     return
-                self._levels.append((self._written / BYTES_PER_SECOND, block_power(self._pending)))
+                if self.trim:
+                    self._pending = with_gain(self._pending, 10 ** (self.trim / 20))
+                self._levels.append((self._written / BYTES_PER_SECOND,
+                                     block_levels(self._pending)))
             piece = self._pending[:room // 4 * 4]
             if not piece:
                 return
@@ -282,16 +301,23 @@ class LivePlayer(QObject):
             self._emit_frame(data)
 
     def _emit_frame(self, data: bytes) -> None:
-        width, height = LIVE_SIZE
+        width, height = self._size
         self.frame_ready.emit(
             QImage(data, width, height, width * 3, QImage.Format.Format_RGB888).copy())
 
-    def _check_stall(self) -> None:
-        """Vídeo pesado demais para o computador: segura o som em vez de deixar dessincronizar."""
+    def _check_stall(self) -> bool:
+        """Vídeo pesado demais para o computador: segura o som em vez de deixar dessincronizar.
+
+        Com o player grande, primeiro tenta uma imagem menor (``True``: recomeçou assim).
+        """
         assert self._video is not None
         late = self._clock - (self._shown + 1) / LIVE_FPS
         waiting = self._video.blocks.qsize()
         if not self._stalled and late > STALL_SECONDS and not self._video.ended:
+            if self._size != LIVE_SIZE and self._request is not None:
+                self._largest = LIVE_SIZES.index(self._size) - 1
+                self.play(*self._request, self.position)
+                return True
             self._stalled = True
             if self._sink is not None:
                 self._sink.suspend()
@@ -300,6 +326,7 @@ class LivePlayer(QObject):
             # O som retoma onde parou; a imagem pula o que já passou.
             if self._sink is not None:
                 self._sink.resume()
+        return False
 
     def _tick(self) -> None:
         video, audio = self._video, self._audio
@@ -322,7 +349,8 @@ class LivePlayer(QObject):
         self._feed_audio()
         self._advance()
         self._show_frame()
-        self._check_stall()
+        if self._check_stall():
+            return
         self._emit_level()
         self.position_changed.emit(self.position)
         if self._clock >= self._length - 0.02 or (
@@ -336,7 +364,10 @@ class LivePlayer(QObject):
             self._recent.append(self._levels.pop(0)[1])
             changed = True
         if changed:
-            self.level_changed.emit(power_db(self._recent))
+            power = np.mean([block[0] for block in self._recent], axis=0)
+            peak = self._recent[-1][1]
+            self.level_changed.emit(power_db(power[0]), power_db(power[1]), *(
+                20 * float(np.log10(max(1e-4, value))) for value in peak))
 
     def _fail(self) -> None:
         self.stop()

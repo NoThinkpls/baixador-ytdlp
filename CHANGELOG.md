@@ -3,6 +3,21 @@
 Todas as mudanças relevantes deste projeto serão registradas aqui, seguindo o
 formato Keep a Changelog.
 
+## [1.19.0] - 2026-12-28
+
+### Adicionado
+
+- **Editar vídeo** salva só o áudio, em MP3, M4A, Opus, FLAC ou WAV, com os mesmos cortes,
+  nivelamento, compressor e fades. É só escolher em **Formato** ou trocar a extensão do nome.
+- Medidor em dB ao lado do player, com os canais esquerdo e direito, volume, pico e o som original.
+- Volume à mão, de -24 a +24 dB: arraste o controle ao lado do medidor (o som muda na hora) ou
+  digite o valor em **Som**. Ele soma ao nivelamento, e o limitador continua segurando os picos.
+- Compressor **Personalizado**, com limiar, proporção, ataque e liberação. O limiar também se
+  arrasta pela seta no medidor Original; a partir de um compressor pronto, o ajuste começa do
+  mesmo som.
+- Player redimensionável, arrastando o canto de baixo, e em tela cheia. Maior, ele mostra uma
+  imagem mais nítida (até 1280×720), ou menor se o computador não der conta.
+
 ## [1.18.3] - 2026-12-27
 
 ### Alterado

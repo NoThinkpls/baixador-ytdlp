@@ -25,7 +25,7 @@ from baixador_ytdlp.editor import (AudioPlan, Piece, EditError, EditOptions, com
                                    final_plan, kept_pieces, parse_loudness, parse_moment,
                                    preview_pieces, render_command, total_length)
 from baixador_ytdlp.tools import Toolchain
-from baixador_ytdlp.ui.player import LivePlayer
+from baixador_ytdlp.ui.player import LivePlayer, block_levels, with_gain
 from baixador_ytdlp.workers import (CompressorSampleWorker, EditWorker, ThumbnailStripWorker,
                                     WaveformWorker)
 
@@ -123,6 +123,28 @@ class SomTests(unittest.TestCase):
         # silêncio ou medição que falhou não vira ganho gigante
         self.assertEqual(final_plan(options(), AudioPlan(), -70.0, -70.0).post_gain, 0.0)
         self.assertEqual(final_plan(options(), AudioPlan(), None, None).post_gain, 0.0)
+
+    def test_volume_a_mao_soma_e_dispensa_a_medicao(self) -> None:
+        self.assertAlmostEqual(
+            final_plan(options(gain=-3.0), AudioPlan(), -30.0, -30.0).post_gain, 13.0)
+        only = options(leveling="off", gain=6.0)
+        self.assertFalse(editor.needs_measure(only))
+        self.assertTrue(editor.wants_audio_work(only))
+        plan = final_plan(only, AudioPlan(), None, None)
+        self.assertEqual((plan.post_gain, plan.limit), (6.0, True))
+        self.assertEqual(editor.estimated_plan(only, np.full(100, -30.0), [Piece(0, 10)]), plan)
+
+    def test_limiar_personalizado_vale_no_volume_do_original(self) -> None:
+        custom = editor.Compressor(-40, 4, 20, 300)
+        plan = compressor_plan(options(compressor="custom", custom=custom), -35.0)
+        self.assertEqual(plan.pre_gain, 0.0)
+        self.assertEqual(plan.filters(), [
+            "acompressor=threshold=-40dB:ratio=4:attack=20:release=300:knee=6"])
+        # Curva: 8 dB acima do limiar viram 2.
+        self.assertAlmostEqual(float(editor.apply_plan(np.array([-32.0]), plan)[0]), -38.0)
+        for bad in ({"gain": 40.0}, {"custom": editor.Compressor(5, 3, 10, 200)}):
+            with self.subTest(bad), self.assertRaises(EditError):
+                editor.validate(options(**bad))
 
     def test_leitura_do_ebur128(self) -> None:
         self.assertEqual(parse_loudness(["Integrated loudness:", "I:         -23.4 LUFS",
@@ -226,6 +248,28 @@ class EditorComFfmpegRealTests(unittest.TestCase):
         self.assertGreater(self.brightness(output, 5.0), 220)
         self.assertGreater(self.brightness(output, 10.0), 220)  # emenda em corte seco
         self.assertLess(self.brightness(output, 24.9), 40)      # termina no preto
+
+    def test_so_o_audio_com_os_mesmos_cortes_e_ajustes(self) -> None:
+        for suffix, codec in ((".mp3", "mp3"), (".m4a", "aac"), (".opus", "opus"),
+                              (".flac", "flac"), (".wav", "pcm_s16le")):
+            with self.subTest(suffix):
+                output = self.cut(f"som{suffix}", compressor="light")
+                kinds = subprocess.run(
+                    [FFPROBE, "-v", "error", "-show_entries", "stream=codec_name", "-of",
+                     "csv=p=0", str(output)], capture_output=True, text=True,
+                    check=True).stdout.split()
+                self.assertEqual(kinds, [codec])            # sem faixa de vídeo
+                self.assertAlmostEqual(media_duration(output, self.tc), 25.0, delta=0.1)
+                self.assertAlmostEqual(self.loudness(output, 4, 16), -14.0, delta=1.0)
+                self.assertLess(self.loudness(output, 0, 0.5), -20)      # fade in
+
+    def test_volume_a_mao_e_compressor_personalizado(self) -> None:
+        original = self.loudness(self.live, 24, 5)
+        louder = self.cut("mais-alto.wav", leveling="off", gain=5.0)
+        self.assertAlmostEqual(self.loudness(louder, 4, 5), original + 5, delta=0.7)
+        custom = self.cut("a-mao.wav", leveling="-16", gain=-4.0, compressor="custom",
+                          custom=editor.Compressor(-45, 4, 10, 200))
+        self.assertAlmostEqual(self.loudness(custom, 4, 16), -20.0, delta=1.0)
 
     def test_compressor_e_emenda_escurecida(self) -> None:
         output = self.cut("comp.mp4", compressor="strong", joint="dip", leveling="-16",
@@ -332,6 +376,34 @@ class EditorComFfmpegRealTests(unittest.TestCase):
         player.stop()
         for process in processes:
             process.wait(5)
+
+    def test_player_maior_entrega_imagem_maior_e_cai_se_nao_der_conta(self) -> None:
+        player, loop, sizes = LivePlayer(), QEventLoop(), []
+        player.size = (1280, 720)
+        player.frame_ready.connect(
+            lambda image: (sizes.append((image.width(), image.height())), loop.quit()))
+        QTimer.singleShot(10000, loop.quit)
+        with patch("baixador_ytdlp.ui.player.HAS_SOUND", False):
+            player.play(Path(FFMPEG), EditOptions(self.live, self.root / "x.mp4"),
+                        [Piece(5, 50)], AudioPlan(), 0)
+            loop.exec()
+            self.assertEqual(sizes[0], (1280, 720))
+            player._clock = player._shown / editor.LIVE_FPS + 3      # a imagem ficou para trás
+            self.assertTrue(player._check_stall())
+            self.assertEqual(player._size, (960, 540))
+            self.assertTrue(player.playing)
+            player.stop()
+
+    def test_niveis_por_canal_e_volume_na_hora(self) -> None:
+        samples = np.zeros((960, 2), dtype="<i2")
+        samples[:, 0] = 16384                                   # -6 dB só na esquerda
+        power, peak = block_levels(samples.tobytes())
+        self.assertAlmostEqual(20 * np.log10(peak[0]), -6.0, delta=0.1)
+        self.assertEqual((power[1], peak[1]), (0.0, 0.0))
+        louder = np.frombuffer(with_gain(samples.tobytes(), 4.0), dtype="<i2")
+        self.assertLessEqual(louder.max(), editor.PEAK_LIMIT * 32767)      # nunca estoura
+        half = np.frombuffer(with_gain(samples.tobytes(), 0.5), dtype="<i2")
+        self.assertEqual(half.max(), 8192)
 
     def test_som_do_player_chega_na_placa(self) -> None:
         """O erro do PySide6 vem de outro enum, só o nome bate: o player ficava mudo."""

@@ -10,6 +10,7 @@ from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QIcon, QKe
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSizePolicy, QSystemTrayIcon
 
 from ..config import APP_NAME, APP_VERSION, Settings
+from ..editor import AUDIO_CONTAINERS
 from ..energia import KeepAwake
 from ..history import CLIP, DOWNLOAD, TOOL, TRANSCRIPTION, History, HistoryEntry
 from ..taskbar import TaskbarProgress
@@ -443,7 +444,9 @@ class MainWindow(AppShell):
         )
         self.editor.taskbar_progress.connect(self._on_editor_progress)
         self.editor.operation_finished.connect(
-            lambda path: self._tray_message("Vídeo pronto", Path(path).name)
+            lambda path: self._tray_message(
+                "Áudio pronto" if Path(path).suffix.casefold() in AUDIO_CONTAINERS
+                else "Vídeo pronto", Path(path).name)
         )
         self.editor.edit_finished.connect(self._on_tool_finished)
         self.editor.transcribe_requested.connect(self._on_transcribe)

@@ -87,6 +87,8 @@ _BODY: dict[str, str] = {
            '<path d="M8.3 15.7 18.5 4.5"/><path d="M15.7 15.7 5.5 4.5"/>',
     "compress": '<path d="M3 9V4h5M21 9V4h-5M3 15v5h5M21 15v5h-5"/>'
                 '<path d="m4 5 5 5m11-5-5 5M4 19l5-5m11 5-5-5"/>',
+    "expand": '<path d="M8.5 4H4v4.5"/><path d="M15.5 4H20v4.5"/><path d="M20 15.5V20h-4.5"/>'
+              '<path d="M4 15.5V20h4.5"/>',
     "limit": '<rect x="3" y="6" width="18" height="12" rx="2"/>'
              '<path d="M7 12h10M7 9v6m10-6v6"/>',
     "speed": '<path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 14 4-5.5"/>'

@@ -127,11 +127,11 @@ A lista completa está na [documentação oficial de sites suportados do yt-dlp]
 
 - Para transformar uma live, aula ou palestra longa no vídeo que vai ser publicado: marque o **começo** e o **fim**, **tire trechos do meio** (até 40) e salve. Tudo sai num arquivo só, na resolução do original, que nunca é alterado.
 - **Linha do tempo** com o volume do vídeo (dá para ver onde a música termina e a fala começa) e o quadro no ponto do cursor. As marcas podem ser arrastadas, postas no cursor ou digitadas em `hh:mm:ss`.
-- **Som**: nivelar em -14 (YouTube), -16 ou -23 LUFS, medindo só o que fica no vídeo, e compressor leve, médio ou forte para aproximar a voz baixa da alta. **Fade in** e **fade out** de imagem e som, e emenda em corte seco ou com uma escurecida rápida.
-- **Player na página**: toca o vídeo já com os cortes, fades, volume e compressor escolhidos, com medidor de volume antes e depois. Uma chave compara com o original e **Conferir cortes** toca cada emenda. A linha do tempo mostra miniaturas, a onda original e a ajustada e os fades.
-- H.264, H.265 ou AV1 em MP4, MKV ou MOV (MOV sem AV1), por NVENC, AMF, Quick Sync, VAAPI ou VideoToolbox quando houver, com a CPU de reserva.
+- **Som**: nivelar em -14 (YouTube), -16 ou -23 LUFS, medindo só o que fica no vídeo, e compressor leve, médio, forte ou personalizado (limiar, proporção, ataque e liberação) para aproximar a voz baixa da alta. O **volume à mão** (-24 a +24 dB) soma por cima, e um limitador segura os picos. **Fade in** e **fade out** de imagem e som, e emenda em corte seco ou com uma escurecida rápida.
+- **Player na página**: toca o vídeo já com os cortes, fades, volume e compressor escolhidos, com **medidores em dB** do original e dos canais esquerdo e direito. O volume e o limiar do compressor se arrastam no próprio medidor. O player muda de tamanho pelo canto e abre em tela cheia. Uma chave compara com o original e **Conferir cortes** toca cada emenda. A linha do tempo mostra miniaturas, a onda original e a ajustada e os fades.
+- H.264, H.265 ou AV1 em MP4, MKV ou MOV (MOV sem AV1), por NVENC, AMF, Quick Sync, VAAPI ou VideoToolbox quando houver, com a CPU de reserva. Ou **só o áudio**, em MP3, M4A, Opus, FLAC ou WAV, com os mesmos cortes e ajustes.
 - O vídeo baixado abre direto na edição pelo botão **Editar** da Fila e do Histórico (cortes e resultados das Ferramentas também têm o botão no Histórico), e o resultado pode seguir para a legenda com um clique.
-- Limitações: aceita arquivos do computador (baixe o link antes); a imagem do player é reduzida (640×360) e o volume dele é calculado antes por amostra, então pode variar um pouco do arquivo final; o vídeo é sempre recodificado; só a primeira faixa de áudio é usada.
+- Limitações: aceita arquivos do computador (baixe o link antes); a imagem do player é reduzida (de 640×360 a 1280×720, conforme o tamanho dele) e o volume dele é calculado antes por amostra, então pode variar um pouco do arquivo final; o vídeo é sempre recodificado; só a primeira faixa de áudio é usada.
 
 ### Cortes verticais
 

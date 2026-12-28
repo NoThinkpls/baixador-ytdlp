@@ -1,5 +1,7 @@
 """Editar vídeo: início, fim, trechos tirados do meio, fades e som, num só arquivo.
 
+A extensão de saída decide se sai o vídeo ou só o áudio.
+
 Tudo aqui é cálculo puro (tempos e linhas de comando); quem executa é o ``EditWorker``.
 Cada pedaço mantido entra como uma entrada própria do FFmpeg com ``-ss`` antes do ``-i``:
 numa live de 3 horas ele pula direto para o trecho que interessa em vez de decodificar tudo o que vem antes.
@@ -17,11 +19,13 @@ from .media_tools import (COMPRESS_CRF, EVEN_SIZE_FILTER, INPUT_PROTOCOLS, TIME_
                           _ffmpeg_path, available_destination, time_seconds)
 
 LEVELS = ("-14", "-16", "-23", "off")
-COMPRESSORS = ("off", "light", "medium", "strong")
+COMPRESSORS = ("off", "light", "medium", "strong", "custom")
 JOINTS = ("cut", "dip")
 CODECS = ("h264", "hevc", "av1")
 QUALITIES = ("high", "balanced", "small")
 CONTAINERS = frozenset({".mp4", ".mkv", ".mov"})
+AUDIO_CONTAINERS = frozenset({".mp3", ".m4a", ".opus", ".flac", ".wav"})
+LOSSLESS_AUDIO = frozenset({".flac", ".wav"})
 
 MAX_REMOVED = 40
 MAX_FADE = 10.0
@@ -31,16 +35,34 @@ CLICK_SECONDS = 0.02     # rampa que evita estalo no corte seco
 PEAK_LIMIT = 0.84        # -1,5 dBFS
 SILENCE_LUFS = -60.0     # abaixo disto não há o que nivelar (o ebur128 devolve -70)
 MAX_GAIN = 30.0
+GAIN_LIMIT = 24.0        # curso do controle de volume, para cima e para baixo
 AUDIO_KBPS = 256
+AUDIO_ONLY_KBPS = {"high": 256, "balanced": 160, "small": 96}     # MP3 e M4A
+OPUS_ONLY_KBPS = {"high": 160, "balanced": 96, "small": 64}
 
 # O compressor só age acima do limiar, e o som de uma live pode chegar em -35 ou em -12 LUFS.
 # Por isso o áudio vai primeiro para um nível conhecido; sem isso "médio" não faria nada numa
 # gravação baixa e esmagaria uma alta.
 COMPRESSOR_INPUT_LUFS = -20.0
-COMPRESSOR_FILTERS = {
-    "light": "acompressor=threshold=-20dB:ratio=2:attack=15:release=250:knee=6",
-    "medium": "acompressor=threshold=-24dB:ratio=3:attack=10:release=200:knee=6",
-    "strong": "acompressor=threshold=-28dB:ratio=5:attack=5:release=150:knee=4",
+
+
+@dataclass(frozen=True)
+class Compressor:
+    threshold: float         # dB
+    ratio: float
+    attack: float            # ms
+    release: float           # ms
+    knee: float = 6.0
+
+    def filter(self) -> str:
+        return (f"acompressor=threshold={self.threshold:g}dB:ratio={self.ratio:g}:"
+                f"attack={self.attack:g}:release={self.release:g}:knee={self.knee:g}")
+
+
+COMPRESSOR_PRESETS = {
+    "light": Compressor(-20, 2, 15, 250),
+    "medium": Compressor(-24, 3, 10, 200),
+    "strong": Compressor(-28, 5, 5, 150, knee=4),
 }
 
 PREVIEW_EDGE = 6.0       # segundos do começo e do fim na conferência
@@ -63,10 +85,16 @@ class EditOptions:
     fade_out: float = 2.0
     joint: str = "cut"               # cut | dip (escurece rápido entre os pedaços)
     leveling: str = "-14"            # LUFS, ou "off" para manter o volume do original
-    compressor: str = "off"
+    compressor: str = "off"          # um dos prontos, "custom" ou "off"
+    custom: Compressor = Compressor(-30, 3, 10, 200)     # limiar no volume do original
+    gain: float = 0.0                # dB somados ao volume final, à mão
     video_codec: str = "h264"
     use_gpu: bool = True
     quality: str = "high"
+
+    @property
+    def audio_only(self) -> bool:
+        return self.destination.suffix.casefold() in AUDIO_CONTAINERS
 
 
 @dataclass(frozen=True)
@@ -91,8 +119,9 @@ def parse_moment(value: str) -> float:
 
 
 def validate(options: EditOptions) -> None:
-    if options.destination.suffix.casefold() not in CONTAINERS:
-        raise EditError("Use .mp4, .mkv ou .mov como extensão de saída.")
+    if options.destination.suffix.casefold() not in CONTAINERS | AUDIO_CONTAINERS:
+        raise EditError("Use .mp4, .mkv ou .mov para vídeo; .mp3, .m4a, .opus, .flac ou .wav "
+                        "para só o áudio.")
     if options.video_codec == "av1" and options.destination.suffix.casefold() == ".mov":
         raise EditError("MOV não aceita AV1; use MP4 ou MKV, ou troque o codec.")
     for value, allowed in ((options.leveling, LEVELS), (options.compressor, COMPRESSORS),
@@ -100,6 +129,11 @@ def validate(options: EditOptions) -> None:
                            (options.quality, QUALITIES)):
         if value not in allowed:
             raise EditError("Opção de corte desconhecida.")
+    custom = options.custom
+    if not (abs(options.gain) <= GAIN_LIMIT and -60 <= custom.threshold <= 0
+            and 1 <= custom.ratio <= 20 and 0.1 <= custom.attack <= 2000
+            and 1 <= custom.release <= 9000):
+        raise EditError("Ajuste de som fora do limite.")
     if not (0 <= options.fade_in <= MAX_FADE and 0 <= options.fade_out <= MAX_FADE):
         raise EditError(f"O fade pode ter até {MAX_FADE:.0f} segundos.")
     if len(options.removed) > MAX_REMOVED:
@@ -159,14 +193,16 @@ def preview_pieces(pieces: list[Piece]) -> list[Piece]:
 @dataclass(frozen=True)
 class AudioPlan:
     pre_gain: float = 0.0        # leva ao nível em que o compressor foi calibrado
-    compressor: str = "off"
+    compressor: Compressor | None = None
     post_gain: float = 0.0       # leva ao volume final
     limit: bool = False          # segura os picos que o ganho empurraria para cima
 
     def filters(self) -> list[str]:
         chain = []
-        if self.compressor != "off":
-            chain += [f"volume={self.pre_gain:.2f}dB", COMPRESSOR_FILTERS[self.compressor]]
+        if self.compressor is not None:
+            if abs(self.pre_gain) >= 0.05:
+                chain.append(f"volume={self.pre_gain:.2f}dB")
+            chain.append(self.compressor.filter())
         if abs(self.post_gain) >= 0.05:
             chain.append(f"volume={self.post_gain:.2f}dB")
         if self.limit:
@@ -182,6 +218,11 @@ def _gain(target: float, measured: float | None) -> float:
 
 
 def wants_audio_work(options: EditOptions) -> bool:
+    return needs_measure(options) or options.gain != 0
+
+
+def needs_measure(options: EditOptions) -> bool:
+    """Só o volume à mão, sem nivelar nem comprimir, dispensa ler o som antes."""
     return options.leveling != "off" or options.compressor != "off"
 
 
@@ -189,17 +230,23 @@ def compressor_plan(options: EditOptions, original: float | None) -> AudioPlan:
     """Primeira passada pronta: ganho de entrada e compressor (falta medir o resultado)."""
     if options.compressor == "off":
         return AudioPlan()
+    if options.compressor == "custom":
+        # O limiar é o que a pessoa viu no medidor do original: nada muda antes dele.
+        return AudioPlan(compressor=options.custom)
     return AudioPlan(pre_gain=_gain(COMPRESSOR_INPUT_LUFS, original),
-                     compressor=options.compressor)
+                     compressor=COMPRESSOR_PRESETS[options.compressor])
 
 
 def final_plan(options: EditOptions, plan: AudioPlan, original: float | None,
                measured: float | None) -> AudioPlan:
-    """Volume final: o alvo escolhido ou, com "manter", o mesmo volume que o som já tinha."""
+    """Volume final: o alvo escolhido ou, com "manter", o mesmo volume que o som já tinha.
+
+    O volume à mão soma por cima; o limitador vem depois e segura os picos.
+    """
     target = original if options.leveling == "off" else float(options.leveling)
     if target is None:
-        return replace(plan, limit=True)
-    return replace(plan, post_gain=_gain(target, measured), limit=True)
+        return replace(plan, post_gain=options.gain, limit=True)
+    return replace(plan, post_gain=_gain(target, measured) + options.gain, limit=True)
 
 
 def parse_loudness(lines: list[str]) -> float | None:
@@ -213,7 +260,6 @@ def parse_loudness(lines: list[str]) -> float | None:
 
 # ------------------------------------------------------- volume ao longo do vídeo
 LOUDNESS_STEP = 0.1      # o ebur128 dá um valor (janela de 400 ms) a cada 100 ms
-_KNEE_FREE = {"light": (-20.0, 2.0), "medium": (-24.0, 3.0), "strong": (-28.0, 5.0)}
 
 
 def loudness_of(levels: np.ndarray) -> float | None:
@@ -239,9 +285,10 @@ def kept_levels(levels: np.ndarray, pieces: list[Piece]) -> np.ndarray:
 
 def apply_plan(levels: np.ndarray, plan: AudioPlan) -> np.ndarray:
     """Volume estimado depois do compressor e do ganho, bloco a bloco."""
-    result = levels + plan.pre_gain if plan.compressor != "off" else levels
-    if plan.compressor != "off":
-        threshold, ratio = _KNEE_FREE[plan.compressor]
+    result = levels
+    if plan.compressor is not None:
+        threshold, ratio = plan.compressor.threshold, plan.compressor.ratio
+        result = levels + plan.pre_gain
         result = np.where(result > threshold, threshold + (result - threshold) / ratio, result)
     return result + plan.post_gain
 
@@ -345,9 +392,38 @@ def _video_encoder_args(options: EditOptions, encoder: str) -> list[str]:
     return args
 
 
+def _audio_encoder_args(options: EditOptions) -> list[str]:
+    suffix = options.destination.suffix.casefold()
+    if suffix == ".wav":
+        return ["-c:a", "pcm_s16le", "-rf64", "auto"]    # acima de 4 GB o WAV comum não abre
+    if suffix == ".flac":
+        return ["-c:a", "flac", "-sample_fmt", "s16"]    # sem isto sairia em 24 bits, bem maior
+    if suffix == ".opus":
+        return ["-c:a", "libopus", "-b:a", f"{OPUS_ONLY_KBPS[options.quality]}k"]
+    codec = "libmp3lame" if suffix == ".mp3" else "aac"
+    return ["-c:a", codec, "-b:a", f"{AUDIO_ONLY_KBPS[options.quality]}k"]
+
+
+def _render_audio(ffmpeg: Path, options: EditOptions, pieces: list[Piece],
+                  plan: AudioPlan) -> list[str]:
+    """Só o som, com os mesmos cortes, volume, compressor e fades do vídeo."""
+    joined = "".join(f"[a{index}]" for index in range(len(pieces)))
+    chain = [f"concat=n={len(pieces)}:v=0:a=1", *plan.filters(),
+             *_fades("afade", total_length(pieces), options.fade_in, options.fade_out)]
+    graph = ";".join([*_audio_graph(pieces, options.joint), f"{joined}{','.join(chain)}[a]"])
+    command = [str(ffmpeg), "-hide_banner", "-nostdin", "-n", *_inputs(options.source, pieces),
+               "-filter_complex", graph, "-map", "[a]", "-map_chapters", "-1",
+               *_audio_encoder_args(options), "-ar", "48000"]
+    if options.destination.suffix.casefold() == ".m4a":
+        command += ["-movflags", "+faststart"]
+    return [*command, "-progress", "pipe:1", "-nostats", _ffmpeg_path(options.destination)]
+
+
 def render_command(ffmpeg: Path, options: EditOptions, pieces: list[Piece], plan: AudioPlan,
                    *, video_encoder: str = "", preview: bool = False) -> list[str]:
     """Monta o arquivo final. ``preview`` gera uma versão pequena e rápida, sempre na CPU."""
+    if options.audio_only:
+        return _render_audio(ffmpeg, options, pieces, plan)
     length = total_length(pieces)
     dip = DIP_SECONDS if options.joint == "dip" else 0.0
     parts = []
@@ -381,8 +457,8 @@ def render_command(ffmpeg: Path, options: EditOptions, pieces: list[Piece], plan
     return [*command, "-progress", "pipe:1", "-nostats", _ffmpeg_path(options.destination)]
 
 
-def default_destination(source: Path) -> Path:
-    return available_destination(source.with_name(f"{source.stem}_editado.mp4"))
+def default_destination(source: Path, suffix: str = ".mp4") -> Path:
+    return available_destination(source.with_name(f"{source.stem}_editado{suffix}"))
 
 
 # --------------------------------------------------------------------- forma de onda
@@ -401,6 +477,7 @@ def wave_command(ffmpeg: Path, source: Path) -> list[str]:
 
 # ------------------------------------------------------------------ player ao vivo
 LIVE_SIZE = (640, 360)
+LIVE_SIZES = (LIVE_SIZE, (960, 540), (1280, 720))   # conforme o tamanho do player na tela
 LIVE_FPS = 30
 LIVE_RATE = 48000
 MAX_LIVE_PIECES = 6      # cada pedaço abre o arquivo; o player emenda o resto depois
@@ -440,13 +517,14 @@ def pieces_from(pieces: list[Piece], moment: float) -> list[Piece]:
 
 
 def live_commands(ffmpeg: Path, options: EditOptions, pieces: list[Piece], plan: AudioPlan,
-                  offset: float, total: float) -> tuple[list[str], list[str]]:
+                  offset: float, total: float,
+                  size: tuple[int, int] = LIVE_SIZE) -> tuple[list[str], list[str]]:
     """Dois FFmpeg (imagem e som crus) com os mesmos filtros do arquivo final.
 
     ``offset`` é onde ``pieces`` começa dentro do vídeo final: os fades são contados pelo vídeo
     inteiro, então tocar do meio não refaz o fade in.
     """
-    width, height = LIVE_SIZE
+    width, height = size
     dip = DIP_SECONDS if options.joint == "dip" else 0.0
     count = len(pieces)
     small = (f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear,"
